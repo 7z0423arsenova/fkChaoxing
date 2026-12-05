@@ -22,7 +22,7 @@ use crate::config::{Section, split_list, str_to_bool};
 use crate::http::Http;
 use crate::models::Question;
 use cache::AnswerCache;
-use check::check_answer;
+use check::check_question_answer;
 
 /// 题号候选：最多 3 位数字，可带常见分隔符。是否真的删除还要看后面是否紧跟题干。
 static LEADING_QUESTION_NO_RE: LazyLock<Regex> =
@@ -352,7 +352,7 @@ impl Tiku {
                 match answer {
                     Some(answer)
                         if provider.is_manual()
-                            || check_answer(&answer, q.q_type, &self.settings) =>
+                            || check_question_answer(&answer, q, &self.settings) =>
                     {
                         info!("从{name}获取答案：{} -> {answer}", q.title);
                         if let Some(cache) = &self.cache {

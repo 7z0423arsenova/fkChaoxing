@@ -1,7 +1,7 @@
 //! 答案格式校验。
 
-use super::TikuSettings;
-use crate::models::QuestionType;
+use super::{TikuSettings, matching};
+use crate::models::{Question, QuestionType};
 
 pub const BUILTIN_TRUE: &[&str] = &["true", "t", "1", "对", "正确", "√", "是", "yes", "y"];
 pub const BUILTIN_FALSE: &[&str] = &[
@@ -112,6 +112,36 @@ pub fn check_answer(answer: &str, q_type: QuestionType, settings: &TikuSettings)
     }
 }
 
+/// 结合题目选项校验题库返回的答案是否与题型相符。
+///
+/// 当单选/多选题的选项文本本身就是“是 / 否 / 0 / 1 / 正确 / 错误”等词时，
+/// 不应把它们误判为判断题答案而丢弃。
+pub fn check_question_answer(answer: &str, question: &Question, settings: &TikuSettings) -> bool {
+    if is_placeholder_answer(answer) {
+        return false;
+    }
+    if check_answer(answer, question.q_type, settings) {
+        return true;
+    }
+    match question.q_type {
+        QuestionType::Single => check_single(answer) && option_matches_answer(question, answer),
+        QuestionType::Multiple => check_multiple(answer) && option_matches_answer(question, answer),
+        _ => false,
+    }
+}
+
+fn option_matches_answer(question: &Question, answer: &str) -> bool {
+    let trimmed = answer.trim();
+    let target = matching::normalize_text(trimmed);
+    if target.is_empty() {
+        return false;
+    }
+    question.option_lines().into_iter().any(|option| {
+        let stripped = matching::strip_option_prefix(option);
+        stripped.eq_ignore_ascii_case(trimmed) || matching::normalize_text(&stripped) == target
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,5 +194,29 @@ mod tests {
         assert_eq!(judge("right", &true_list, &[]), Some(true));
         assert_eq!(judge(" 不正确 ", &[], &[]), Some(false));
         assert_eq!(judge("maybe", &true_list, &[]), None);
+    }
+
+    #[test]
+    fn choice_question_allows_judgement_words_when_present_in_options() {
+        let s = settings();
+        let make = |title: &str, opts: &[&str]| {
+            let owned: Vec<String> = opts.iter().map(|o| (*o).to_owned()).collect();
+            Question::new(title, QuestionType::Single, &owned)
+        };
+        let philosophy = make(
+            "模仿里的哲学问题是“像”和（）。",
+            &["A. 真", "B. 假", "C. 是", "D. 非"],
+        );
+        assert!(check_question_answer("是", &philosophy, &s));
+        assert!(!check_question_answer("正确", &philosophy, &s));
+
+        let math = make("1 - 1 = ?", &["A. 0", "B. 1", "C. 2", "D. 3"]);
+        assert!(check_question_answer("0", &math, &s));
+        assert!(check_question_answer("1", &math, &s));
+        assert!(!check_question_answer("对", &math, &s));
+
+        let cities = make("中国的首都是？", &["A. 上海", "B. 北京"]);
+        assert!(!check_question_answer("是", &cities, &s));
+        assert!(!check_question_answer("正确", &cities, &s));
     }
 }
