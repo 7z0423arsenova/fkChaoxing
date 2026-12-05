@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use tracing::{error, warn};
 
+#[cfg(test)]
 pub const DEFAULT_CACHE_FILE: &str = "cache.json";
 
 pub struct AnswerCache {
@@ -38,12 +39,15 @@ impl AnswerCache {
         data.get(question)
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .filter(|s| !crate::tiku::check::is_placeholder_answer(s))
             .map(str::to_owned)
     }
 
     /// 写入缓存。写入前重新读取文件以合并其他进程的写入，然后原子替换。
     pub fn add(&self, question: &str, answer: &str) {
+        if crate::tiku::check::is_placeholder_answer(answer) {
+            return;
+        }
         let mut data = self.data.lock().unwrap_or_else(|e| e.into_inner());
         if self.path.is_file() {
             for (k, v) in read_cache_file(&self.path) {
@@ -161,6 +165,23 @@ mod tests {
             })
             .count();
         assert_eq!(backups, 1);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn placeholder_answers_are_not_cached_or_returned() {
+        let dir = temp_dir("placeholder");
+        let path = dir.join("cache.json");
+        std::fs::write(
+            &path,
+            r#"{"q1": "非常抱歉，题库没有该题的答案（每日持续更新中）", "q2": "正确"}"#,
+        )
+        .unwrap();
+        let cache = AnswerCache::open(&path);
+        assert_eq!(cache.get("q1"), None);
+        assert_eq!(cache.get("q2").as_deref(), Some("正确"));
+        cache.add("q3", "非常抱歉，题库没有该题的答案");
+        assert_eq!(cache.get("q3"), None);
         std::fs::remove_dir_all(dir).ok();
     }
 }

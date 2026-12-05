@@ -7,7 +7,6 @@ config.local.ini
 cookies.txt
 cache.json
 fkChaoxing.log*
-selected-config.json
 .env
 .env.local
 myConfig/
@@ -30,3 +29,6 @@ cache.json.tmp.*
 /.idea/
 /.vscode/
 /.workbuddy/
+
+# 开发时的临时目录（模型转换、对比脚本等）
+/.tmp/

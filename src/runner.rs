@@ -1,5 +1,6 @@
 //! 课程与章节任务的并发调度。
 
+#[cfg(test)]
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,7 +10,7 @@ use futures::{StreamExt, stream};
 use tracing::{error, info, warn};
 
 use crate::client::ChaoxingClient;
-use crate::config::{CommonConfig, NotOpenAction, split_list};
+use crate::config::{CommonConfig, NotOpenAction};
 use crate::console::{CONSOLE, stdin_is_interactive};
 use crate::error::VerificationRequired;
 use crate::models::{Course, Job, JobInfo, JobType, Point};
@@ -29,32 +30,13 @@ pub async fn run(
     query_delay: f64,
 ) -> Result<()> {
     let courses = client.courses().await?;
-    let mut selected_ids = config.course_list.clone();
-    if selected_ids.is_empty() && stdin_is_interactive() {
-        for course in &courses {
-            println!(
-                "ID: {} 班级ID: {} 课程名: {}",
-                course.course_id, course.clazz_id, course.title
-            );
-        }
-        if let Some(line) = CONSOLE
-            .prompt("请输入想要学习的课程 ID（逗号分隔，留空学习全部）：")
-            .await
-        {
-            selected_ids = split_list(&line);
-        }
-    }
-    let selected = filter_courses(courses, &selected_ids);
-    if selected.is_empty() {
-        bail!("没有找到可学习的课程");
-    }
+    let selected = crate::select::select_courses(&courses, &config.course_list, "学习").await?;
     let mut tasks = Vec::new();
     for course in &selected {
         let points = client
             .course_points(course)
             .await
             .context("读取课程章节失败")?;
-        crate::ui::course(&course.title, &course.clazz_id, points.points.len());
         for point in points.points {
             tasks.push((course.clone(), point));
         }
@@ -79,7 +61,7 @@ pub async fn run(
                 error!("章节失败：{course} / {point}: {err:#}");
                 if err.downcast_ref::<VerificationRequired>().is_some() {
                     warn!(
-                        "章节 {course} / {point} 触发验证码/安全验证，跳过该章节并继续其他章节；若已开启 [captcha] enabled=true，请查看日志中的 ddddocr 错误"
+                        "章节 {course} / {point} 触发验证码/安全验证，跳过该章节并继续其他章节；若已开启 [captcha] enabled=true，请查看日志中的 OCR 错误"
                     );
                 }
             }
@@ -99,6 +81,7 @@ pub async fn run(
     Ok(())
 }
 
+#[cfg(test)]
 fn filter_courses(courses: Vec<Course>, selected_ids: &[String]) -> Vec<Course> {
     let mut seen = HashSet::new();
     courses
@@ -121,12 +104,10 @@ async fn retry_chapter(
     for attempt in 1..=5 {
         match process_chapter(client, tiku, course, point, config, query_delay).await {
             Ok(ChapterOutcome::Done) => {
-                crate::ui::chapter(&course.title, &course.clazz_id, &point.title, "done");
                 return Ok(());
             }
             Ok(ChapterOutcome::Closed) if config.notopen_action == NotOpenAction::Continue => {
                 warn!("章节未开放，跳过：{} / {}", course.title, point.title);
-                crate::ui::chapter(&course.title, &course.clazz_id, &point.title, "closed");
                 return Ok(());
             }
             Ok(ChapterOutcome::Closed)
@@ -168,7 +149,6 @@ async fn retry_chapter(
             tokio::time::sleep(Duration::from_secs_f64(config.retry_interval.max(0.0))).await;
         }
     }
-    crate::ui::chapter(&course.title, &course.clazz_id, &point.title, "failed");
     bail!("章节连续 5 次未完成")
 }
 
@@ -181,14 +161,11 @@ async fn process_chapter(
     query_delay: f64,
 ) -> Result<ChapterOutcome> {
     if point.has_finished {
-        crate::ui::chapter(&course.title, &course.clazz_id, &point.title, "done");
         return Ok(ChapterOutcome::Done);
     }
-    crate::ui::chapter(&course.title, &course.clazz_id, &point.title, "start");
     let (jobs, info) = client.chapter_jobs(course, point).await?;
     tracing::debug!("章节 {} 声明任务数: {}", point.title, point.job_count);
     if info.not_open {
-        crate::ui::chapter(&course.title, &course.clazz_id, &point.title, "closed");
         return Ok(ChapterOutcome::Closed);
     }
     if jobs.is_empty() {
@@ -235,7 +212,6 @@ async fn process_chapter(
                     study::WorkTarget {
                         course,
                         job,
-                        chapter: &point.title,
                         info: &info,
                     },
                     tiku,

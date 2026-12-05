@@ -12,48 +12,70 @@ mod homework;
 mod http;
 mod llm;
 mod logging;
+mod menu;
 mod models;
 mod ocr;
+mod paths;
 mod replay;
 mod runner;
+mod select;
 mod similarity;
 mod study;
 mod tiku;
-mod ui;
 
 #[cfg(test)]
 mod testutil;
 
+use std::io;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use cli::{Cli, Command, ReplayArgs};
 use client::ChaoxingClient;
 use config::{AppConfig, CommonConfig};
 use models::Question;
+use paths::Paths;
 use tiku::{QueryContext, Tiku};
 
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
-    logging::init(cli.verbose);
     if let Err(error) = run(cli).await {
         eprintln!("{error:#}");
         std::process::exit(1);
     }
 }
 
-async fn run(cli: Cli) -> Result<()> {
-    if let Command::Replay(args) = &cli.command {
-        return replay_command(&cli, args).await;
+async fn run(mut cli: Cli) -> Result<()> {
+    if cli.command.is_none() {
+        cli.command = menu::choose().await?;
+        if cli.command.is_none() {
+            return Ok(());
+        }
     }
-    let config = cli.build_config()?;
+
+    if let Some(Command::Completions { shell }) = &cli.command {
+        let mut command = Cli::command();
+        clap_complete::generate(*shell, &mut command, "fkChaoxing", &mut io::stdout());
+        return Ok(());
+    }
+
+    if let Some(Command::Replay(args)) = &cli.command {
+        let paths = Paths::resolve(cli.config.as_deref()).unwrap_or_else(|_| Paths::current_dir());
+        logging::init(cli.verbose, &paths.log);
+        return replay_command(&cli, args, &paths).await;
+    }
+
+    let paths = Paths::resolve(cli.config.as_deref())?;
+    logging::init(cli.verbose, &paths.log);
+    let config = cli.build_config(&paths.config)?;
     let captcha = captcha::CaptchaConfig::from_section(&config.captcha).build();
-    match cli.command {
+    let command = cli.command.take().expect("前面已保证有子命令");
+    match command {
         Command::Ask(args) => {
-            let http = Arc::new(http::Http::new("cookies.txt")?);
-            let mut tiku = Tiku::from_config(&config.tiku, &http).await?;
+            let http = Arc::new(http::Http::new(paths.cookies.clone())?);
+            let mut tiku = Tiku::from_config_with_cache(&config.tiku, &http, &paths.cache).await?;
             if tiku.is_disabled() {
                 bail!("未配置可用题库；请在配置文件的 [tiku] 中设置 provider");
             }
@@ -72,7 +94,7 @@ async fn run(cli: Cli) -> Result<()> {
             }
         }
         Command::Courses(args) => {
-            let http = Arc::new(http::Http::new("cookies.txt")?);
+            let http = Arc::new(http::Http::new(paths.cookies.clone())?);
             let client = ChaoxingClient::new(http).with_captcha(captcha);
             login_client(&client, &config.common).await?;
             let courses = client.courses().await?;
@@ -104,7 +126,7 @@ async fn run(cli: Cli) -> Result<()> {
             }
         }
         Command::Homework(args) => {
-            let http = Arc::new(http::Http::new("cookies.txt")?);
+            let http = Arc::new(http::Http::new(paths.cookies.clone())?);
             let client = ChaoxingClient::new(http.clone()).with_captcha(captcha);
             login_client(&client, &config.common).await?;
             let courses = client.courses().await?;
@@ -114,22 +136,9 @@ async fn run(cli: Cli) -> Result<()> {
                 .map(config::split_list)
                 .filter(|ids| !ids.is_empty())
                 .unwrap_or_else(|| config.common.course_list.clone());
-            if ids.is_empty() {
-                bail!(
-                    "请用 --course-ids 指定课程 ID；可先运行 `fkChaoxing courses -c config.ini` 查看"
-                );
-            }
-            let mut seen = std::collections::HashSet::new();
-            let selected: Vec<_> = courses
-                .into_iter()
-                .filter(|course| ids.contains(&course.course_id))
-                .filter(|course| seen.insert((course.course_id.clone(), course.clazz_id.clone())))
-                .collect();
-            if selected.is_empty() {
-                bail!("没有找到课程 ID：{}", ids.join(", "));
-            }
+            let selected = select::select_courses(&courses, &ids, "导出作业").await?;
             let tiku = if args.auto {
-                Some(Tiku::from_config(&config.tiku, &http).await?)
+                Some(Tiku::from_config_with_cache(&config.tiku, &http, &paths.cache).await?)
             } else {
                 None
             };
@@ -154,11 +163,11 @@ async fn run(cli: Cli) -> Result<()> {
             println!("共处理 {exported} 份作业，目录：{}", args.out.display());
         }
         Command::Study(_) => {
-            let http = Arc::new(http::Http::new("cookies.txt")?);
+            let http = Arc::new(http::Http::new(paths.cookies.clone())?);
             let client = Arc::new(ChaoxingClient::new(http.clone()).with_captcha(captcha));
             login_client(&client, &config.common).await?;
             let tiku = Arc::new(if config.common.work_enabled {
-                Tiku::from_config(&config.tiku, &http).await?
+                Tiku::from_config_with_cache(&config.tiku, &http, &paths.cache).await?
             } else {
                 tracing::info!("已关闭章节检测答题，将跳过答题任务点");
                 Tiku::disabled()
@@ -181,15 +190,21 @@ async fn run(cli: Cli) -> Result<()> {
             let query_delay = config.tiku.get_f64("delay").unwrap_or(0.0).max(0.0);
             runner::run(client, tiku, &config.common, query_delay).await?;
         }
-        Command::Replay(_) => unreachable!("replay 已在 build_config 之前处理"),
+        Command::Replay(_) => unreachable!("replay 已在读取配置之前处理"),
+        Command::Completions { .. } => unreachable!("completions 已在读取配置之前处理"),
     }
     Ok(())
 }
 
-async fn replay_command(cli: &Cli, args: &ReplayArgs) -> Result<()> {
-    let http = Arc::new(http::Http::new(args.cookies.clone())?);
+async fn replay_command(cli: &Cli, args: &ReplayArgs, paths: &Paths) -> Result<()> {
+    let cookies = args
+        .cookies
+        .clone()
+        .unwrap_or_else(|| paths.cookies.clone());
+    let http = Arc::new(http::Http::new(cookies)?);
     if args.login {
-        let config = AppConfig::from_file(&cli.config)?;
+        let config_path = paths::resolve_config(cli.config.as_deref())?;
+        let config = AppConfig::from_file(&config_path)?;
         let captcha = captcha::CaptchaConfig::from_section(&config.captcha).build();
         let client = ChaoxingClient::new(http.clone()).with_captcha(captcha);
         login_client(&client, &config.common).await?;

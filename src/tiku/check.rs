@@ -78,8 +78,30 @@ pub fn judge(answer: &str, true_list: &[String], false_list: &[String]) -> Optio
     }
 }
 
+/// 识别第三方题库返回的“未找到答案”占位提示，避免写入缓存或阻止回退到下一个题库/大模型。
+pub fn is_placeholder_answer(answer: &str) -> bool {
+    let text = answer.trim();
+    if text.is_empty() {
+        return true;
+    }
+    const PLACEHOLDERS: &[&str] = &[
+        "题库没有该题",
+        "搜不到答案",
+        "未找到该题",
+        "暂无答案",
+        "暂无该题",
+        "非常抱歉，题库没有",
+        "非常抱歉,题库没有",
+        "AI人工智能自动搜题",
+    ];
+    PLACEHOLDERS.iter().any(|marker| text.contains(marker))
+}
+
 /// 校验题库返回的答案是否与题型相符。
 pub fn check_answer(answer: &str, q_type: QuestionType, settings: &TikuSettings) -> bool {
+    if is_placeholder_answer(answer) {
+        return false;
+    }
     let is_judgement = || judge(answer, &settings.true_list, &settings.false_list).is_some();
     match q_type {
         QuestionType::Single => check_single(answer) && !is_judgement(),
@@ -129,6 +151,11 @@ mod tests {
         assert!(!check_answer("也许", QuestionType::Judgement, &s));
         assert!(check_answer("任意", QuestionType::ShortAnswer, &s));
         assert!(!check_answer("", QuestionType::Completion, &s));
+        let yanxi_miss = "非常抱歉，题库没有该题的答案（ 每日持续更新中，或尝试开启题库=> <a href=\"https://tk.enncy.cn/tk/article\">AI人工智能自动搜题</a> ）";
+        assert!(is_placeholder_answer(yanxi_miss));
+        assert!(!check_answer(yanxi_miss, QuestionType::Single, &s));
+        assert!(!check_answer(yanxi_miss, QuestionType::Multiple, &s));
+        assert!(!check_answer(yanxi_miss, QuestionType::ShortAnswer, &s));
     }
 
     #[test]

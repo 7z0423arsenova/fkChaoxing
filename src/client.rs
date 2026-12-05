@@ -76,7 +76,7 @@ pub struct ChaoxingClient {
     last_relogin_ok: Mutex<Option<Instant>>,
     last_relogin_err: Mutex<Option<Instant>>,
     relogin_lock: tokio::sync::Mutex<()>,
-    /// 可选的 ddddocr 验证码求解器；为 `None` 时保持原有“遇到验证码就停止”的行为。
+    /// 可选的验证码求解器；为 `None` 时保持原有“遇到验证码就停止”的行为。
     captcha: Option<Arc<CaptchaSolver>>,
 }
 
@@ -113,14 +113,14 @@ async fn fetch_with_captcha(
             let Some(retry) = retry else {
                 bail!("学习通要求验证码，但该请求无法重放");
             };
-            warn!("请求触发学习通验证码，尝试用 ddddocr 自动识别：{url}");
+            warn!("请求触发学习通验证码，尝试用内置 OCR 自动识别：{url}");
             match captcha.solve(http).await {
                 Ok(()) => {
                     solved += 1;
                     builder = retry;
                     continue;
                 }
-                Err(error) => warn!("ddddocr 自动识别验证码失败：{error:#}"),
+                Err(error) => warn!("内置 OCR 自动识别验证码失败：{error:#}"),
             }
         }
         return Err(crate::http::verification_required(&url, &body)
@@ -148,7 +148,7 @@ impl ChaoxingClient {
         }
     }
 
-    /// 配置 ddddocr 验证码自动识别；不调用时保持原有行为。
+    /// 配置内置 OCR 验证码自动识别；不调用时保持原有行为。
     pub fn with_captcha(mut self, captcha: Option<Arc<CaptchaSolver>>) -> Self {
         self.captcha = captcha;
         self
@@ -171,7 +171,7 @@ impl ChaoxingClient {
 
     /// 发送普通学习通请求，读取完整响应：统一先经过全局限速。
     ///
-    /// 遇到图片验证码时会调用 ddddocr 自动识别并重发原请求。新增接口时优先
+    /// 遇到图片验证码时会调用内置 OCR 自动识别并重发原请求。新增接口时优先
     /// 走这个入口；卡片、媒体等已有独立限速的路径先调用 [`Self::wait_card`]
     /// 或 [`Self::wait_video`]，再调用 [`Self::fetch_now`]。
     pub async fn fetch(&self, request: reqwest::RequestBuilder) -> Result<Fetched> {
@@ -434,10 +434,11 @@ impl ChaoxingClient {
         );
         let mut jobs = Vec::new();
         let mut info = JobInfo::default();
+        let mut first_missing_status = None;
         self.wait_request().await;
         for num in 0..=6 {
             self.wait_card().await;
-            let num = num.to_string();
+            let num_str = num.to_string();
             let request = self.http.client.get(&url).query(&[
                 ("clazzid", course.clazz_id.as_str()),
                 ("courseid", course.course_id.as_str()),
@@ -446,7 +447,7 @@ impl ChaoxingClient {
                 ("cpi", course.cpi.as_str()),
                 ("v", "2025-0424-1038-3"),
                 ("mooc2", "1"),
-                ("num", num.as_str()),
+                ("num", num_str.as_str()),
             ]);
             let fetched = self
                 .fetch_now(request)
@@ -458,17 +459,28 @@ impl ChaoxingClient {
             let (mut page_jobs, page_info) = parse_chapter_jobs(&fetched.body);
             if page_info.not_open {
                 // 第一页就未开放才是真的未开放；后续页出现该提示不能把已解析任务丢掉。
-                if jobs.is_empty() {
+                if jobs.is_empty() && !info.present {
                     return Ok((Vec::new(), page_info));
                 }
                 break;
             }
             if !page_info.present {
-                // 第一页没有 mArg 通常是掉线、登录页或服务端异常，不能当成“没有任务”。
-                if num == "0" {
+                // 第一页缺少 mArg：若是登录页立刻失败；否则继续探测下一页，
+                // 兼容第 1 页为纯文字“学习目标”等无 mArg 卡片的课程。
+                if num == 0 {
+                    first_missing_status = Some(fetched.status);
+                    if looks_like_card_login_page(&fetched.url, &fetched.body) {
+                        bail!(
+                            "任务点页面缺少 mArg（HTTP {}），无法确认章节任务，已放弃该章节",
+                            fetched.status
+                        );
+                    }
+                    continue;
+                }
+                if !info.present {
                     bail!(
                         "任务点页面缺少 mArg（HTTP {}），无法确认章节任务，已放弃该章节",
-                        fetched.status
+                        first_missing_status.unwrap_or(fetched.status)
                     );
                 }
                 break;
@@ -478,6 +490,22 @@ impl ChaoxingClient {
         }
         Ok((jobs, info))
     }
+}
+
+fn looks_like_card_login_page(url: &str, body: &str) -> bool {
+    let final_url = url.to_ascii_lowercase();
+    if final_url.contains("passport2.chaoxing.com") || final_url.contains("/login") {
+        return true;
+    }
+    let lower = body.to_ascii_lowercase();
+    body.contains("请登录")
+        || lower.contains("name=\"uname\"")
+        || lower.contains("name='uname'")
+        || lower.contains("id=\"uname\"")
+        || lower.contains("id='uname'")
+        || lower.contains("id=\"phone\"")
+        || lower.contains("id='phone'")
+        || lower.contains("fanyalogin")
 }
 
 #[cfg(test)]
@@ -785,6 +813,43 @@ mod tests {
 
         assert!(error.to_string().contains("缺少 mArg"), "{error:#}");
         assert_eq!(server.requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn chapter_jobs_probes_next_page_when_first_tab_is_plain_text() {
+        let server = MockServer::start(vec![
+            text("<html><div>学习目标：思考题 1</div></html>"),
+            text(&card_page("v1")),
+            text("<html></html>"),
+        ])
+        .await;
+        let http = Arc::new(Http::new("/nonexistent/cookies.txt").unwrap());
+        let client = ChaoxingClient::new_with_endpoints(http, Endpoints::all(&server.url));
+        let (course, point) = card_test_course();
+
+        let (jobs, info) = client.chapter_jobs(&course, &point).await.unwrap();
+
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].jobid, "v1");
+        assert!(info.present);
+        assert_eq!(server.requests().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn chapter_jobs_rejects_when_first_two_pages_both_lack_marg() {
+        let server = MockServer::start(vec![
+            text("<html><div>学习目标</div></html>"),
+            text("<html></html>"),
+        ])
+        .await;
+        let http = Arc::new(Http::new("/nonexistent/cookies.txt").unwrap());
+        let client = ChaoxingClient::new_with_endpoints(http, Endpoints::all(&server.url));
+        let (course, point) = card_test_course();
+
+        let error = client.chapter_jobs(&course, &point).await.unwrap_err();
+
+        assert!(error.to_string().contains("缺少 mArg"), "{error:#}");
+        assert_eq!(server.requests().len(), 2);
     }
 
     #[tokio::test]

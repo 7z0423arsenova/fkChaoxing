@@ -3,7 +3,7 @@
 //! 触发风控时，学习通会把请求重定向到 `antispiderShowVerify.ac`。此时可以：
 //!
 //! 1. `GET https://mooc1-api.chaoxing.com/processVerifyPng.ac` 获取验证码图片；
-//! 2. 用 ddddocr 识别图片字符；
+//! 2. 用内置 OCR 模型识别图片字符；
 //! 3. `POST https://mooc1-api.chaoxing.com/html/processVerify.ac`
 //!    提交 `app=0&ucode=<识别结果>`，返回 3xx 表示通过；
 //! 4. 重新发送刚才被拦截的请求。
@@ -20,7 +20,7 @@ use tracing::{debug, info, warn};
 
 use crate::config::Section;
 use crate::http::{Http, snippet};
-use crate::ocr::{DdddOcr, OcrBackend};
+use crate::ocr::{NativeOcr, OcrBackend};
 
 const DEFAULT_ENDPOINT: &str = "https://mooc1-api.chaoxing.com";
 const DEFAULT_MAX_RETRIES: u32 = 6;
@@ -33,15 +33,13 @@ const CAPTCHA_REFERER: &str = "https://mooc1.chaoxing.com/";
 #[derive(Debug, Clone)]
 pub struct CaptchaConfig {
     pub enabled: bool,
-    /// Python 解释器；留空时依次尝试 python3、python。
-    pub python: String,
     /// 验证码服务地址，通常不需要修改。
     pub endpoint: String,
     /// 单次验证最多识别几次。
     pub max_retries: u32,
     /// 每次识别前的等待时间，给服务端留出恢复时间。
     pub delay: Duration,
-    /// ddddocr 启动和单次识别的超时时间。
+    /// 单次识别（含首次加载模型）的超时时间。
     pub timeout: Duration,
 }
 
@@ -49,7 +47,6 @@ impl Default for CaptchaConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            python: String::new(),
             endpoint: DEFAULT_ENDPOINT.to_owned(),
             max_retries: DEFAULT_MAX_RETRIES,
             delay: Duration::from_secs_f64(DEFAULT_DELAY_SECS),
@@ -62,7 +59,6 @@ impl CaptchaConfig {
     pub fn from_section(section: &Section) -> Self {
         let mut config = Self::default();
         config.enabled = section.bool_or("enabled", config.enabled);
-        config.python = section.get_or("python", "").to_owned();
         if let Some(endpoint) = section.get("endpoint") {
             config.endpoint = endpoint.trim_end_matches('/').to_owned();
         }
@@ -81,11 +77,11 @@ impl CaptchaConfig {
     pub fn build(&self) -> Option<Arc<CaptchaSolver>> {
         self.enabled.then(|| {
             info!(
-                "已启用 ddddocr 验证码识别：{}（最多 {} 次）",
+                "已启用内置 OCR 验证码识别：{}（最多 {} 次）",
                 self.endpoint, self.max_retries
             );
             Arc::new(CaptchaSolver::with_ocr(
-                Arc::new(DdddOcr::new(self.python.clone(), self.timeout)),
+                Arc::new(NativeOcr::new(self.timeout)),
                 self.endpoint.clone(),
                 self.max_retries,
                 self.delay,
@@ -163,7 +159,7 @@ impl CaptchaSolver {
         }
         match last_error {
             Some(error) => Err(error.context(format!(
-                "验证码连续 {} 次识别失败，请检查 ddddocr 安装",
+                "验证码连续 {} 次识别失败，请查看日志中的 OCR 错误",
                 self.max_retries
             ))),
             None => bail!("验证码连续 {} 次未通过", self.max_retries),
@@ -180,7 +176,7 @@ impl CaptchaSolver {
         if code.trim().is_empty() {
             bail!("验证码识别结果为空");
         }
-        debug!("ddddocr 识别结果：{code}");
+        debug!("OCR 识别结果：{code}");
         if self.submit(http, &code).await? {
             Ok(Attempt::Passed)
         } else {
@@ -281,7 +277,7 @@ mod tests {
             &'a self,
             _image: &'a [u8],
         ) -> Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>> {
-            Box::pin(async { bail!("ddddocr 不可用") })
+            Box::pin(async { bail!("内置 OCR 不可用") })
         }
     }
 
@@ -315,11 +311,10 @@ mod tests {
     #[test]
     fn parses_captcha_section() {
         let ini = crate::config::Ini::parse(
-            "[captcha]\nenabled = true\npython = /opt/py\nmax_retries = 3\ndelay = 1.5\ntimeout = 12\nendpoint = https://example.com/\n",
+            "[captcha]\nenabled = true\nmax_retries = 3\ndelay = 1.5\ntimeout = 12\nendpoint = https://example.com/\n",
         );
         let config = CaptchaConfig::from_section(ini.section("captcha").unwrap());
         assert!(config.enabled);
-        assert_eq!(config.python, "/opt/py");
         assert_eq!(config.max_retries, 3);
         assert_eq!(config.delay, Duration::from_millis(1500));
         assert_eq!(config.timeout, Duration::from_secs(12));

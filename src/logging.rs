@@ -2,7 +2,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use tracing::level_filters::LevelFilter;
@@ -15,12 +15,11 @@ use tracing_subscriber::{Layer, fmt};
 
 use crate::console::CONSOLE;
 
-const LOG_FILE: &str = "fkChaoxing.log";
 const LOG_ROTATE_BYTES: u64 = 10 * 1024 * 1024;
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 
 /// 初始化全局日志。`verbosity`: 0 = INFO，1 = DEBUG，2+ = TRACE。
-pub fn init(verbosity: u8) {
+pub fn init(verbosity: u8, log_path: &Path) {
     #[cfg(windows)]
     let _ = nu_ansi_term::enable_ansi_support();
 
@@ -40,7 +39,7 @@ pub fn init(verbosity: u8) {
         .with_timer(ChronoLocal::new(TIME_FORMAT.to_owned()))
         .with_filter(console_filter);
 
-    let file_layer = match RotatingFile::open(PathBuf::from(LOG_FILE), LOG_ROTATE_BYTES) {
+    let file_layer = match RotatingFile::open(log_path.to_path_buf(), LOG_ROTATE_BYTES) {
         Ok(file) => {
             let file_filter = Targets::new()
                 .with_target(env!("CARGO_CRATE_NAME"), LevelFilter::TRACE)
@@ -54,7 +53,10 @@ pub fn init(verbosity: u8) {
             )
         }
         Err(e) => {
-            eprintln!("无法打开日志文件 {LOG_FILE}: {e}，将只输出到终端");
+            eprintln!(
+                "无法打开日志文件 {}: {e}，将只输出到终端",
+                log_path.display()
+            );
             None
         }
     };

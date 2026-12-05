@@ -21,7 +21,9 @@ pub use work::{WorkOptions, WorkTarget, prefetch_work, study_work};
 
 /// 视频到达结尾后，服务器仍返回未通过时的最大重报次数。
 /// 这里给一个足够长但有上限的次数，避免永久挂起。
-const FINAL_REPORT_ATTEMPTS: u32 = if cfg!(test) { 0 } else { 60 };
+const FINAL_REPORT_ATTEMPTS: u32 = if cfg!(test) { 1 } else { 60 };
+/// 视频到达结尾后，服务器仍未确认完成时的重试间隔；测试中不等待。
+const FINAL_REPORT_INTERVAL: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 15 });
 /// 403 后每次恢复前的等待秒数；测试中不等待。
 const MEDIA_RECOVERY_DELAY_SECS: u64 = if cfg!(test) { 0 } else { 2 };
 /// 直播打点间隔。学习通播放器每 30 秒调用一次 saveTimePc，
@@ -257,10 +259,19 @@ async fn video_log(
         bail!("媒体进度上报失败：HTTP {status}");
     }
     let data: Value = serde_json::from_str(&body).context("解析媒体进度响应失败")?;
-    Ok(data
+    let passed = data
         .get("isPassed")
         .and_then(Value::as_bool)
-        .unwrap_or(false))
+        .unwrap_or(false);
+    if !passed {
+        tracing::debug!(
+            "媒体进度已上报但未确认完成：{} / {} / {media_type} (playingTime={playing_time}/{duration}, isdrag={isdrag})；响应：{}",
+            course.title,
+            job.display_name(),
+            snippet(&body, 240)
+        );
+    }
+    Ok(passed)
 }
 
 pub async fn study_video(
@@ -526,29 +537,51 @@ async fn study_media(
     {
         return Ok(());
     }
-    if session.log(session.play_time, "3").await? {
+    let initial_at_end = session.duration > 0 && session.play_time >= session.duration;
+    let initial_isdrag = if initial_at_end && !playback.instant_complete {
+        "4"
+    } else {
+        "3"
+    };
+    if session.log(session.play_time, initial_isdrag).await? {
         return Ok(());
     }
     let mut elapsed_playback = session.play_time as f64;
-    let mut final_attempts = 0;
-    let mut last_log_time = 0;
+    let mut final_attempts = u32::from(initial_at_end);
+    let mut last_log_time = session.play_time;
     let mut next_log = rand::rng().random_range(30..=90);
     let speed = playback.speed.clamp(1.0, 2.0);
     let mut previous = Instant::now();
     loop {
-        if session.play_time - last_log_time >= next_log || session.play_time >= session.duration {
-            if session.play_time >= session.duration {
+        let at_end = session.play_time >= session.duration;
+        if at_end || session.play_time - last_log_time >= next_log {
+            if at_end {
                 final_attempts += 1;
                 if final_attempts > FINAL_REPORT_ATTEMPTS {
                     return Err(MediaNotPassed.into());
                 }
+                if final_attempts > 1 && !FINAL_REPORT_INTERVAL.is_zero() {
+                    tokio::time::sleep(FINAL_REPORT_INTERVAL).await;
+                }
             }
-            if session.log(session.play_time, "3").await? {
+            let isdrag = if at_end && session.duration > 0 {
+                "4"
+            } else {
+                "3"
+            };
+            let reported_time = session.play_time;
+            if session.log(reported_time, isdrag).await? {
                 return Ok(());
             }
             // 403 恢复可能把 play_time 改成服务器返回的进度，必须同步本地时钟，
             // 否则下一轮会用恢复前的旧时间覆盖它。
-            elapsed_playback = session.play_time as f64;
+            if session.play_time != reported_time {
+                elapsed_playback = session.play_time as f64;
+                previous = Instant::now();
+            }
+            if session.play_time < session.duration {
+                final_attempts = 0;
+            }
             progress.update(session.play_time as u64, session.duration as u64);
             next_log = rand::rng().random_range(30..=90);
             last_log_time = session.play_time;
@@ -1389,7 +1422,47 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("未确认完成"), "{error:#}");
-        assert_eq!(server.requests().len(), 2);
+        let requests = server.requests();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1].path.contains("isdrag=4"));
+    }
+
+    #[tokio::test]
+    async fn video_reaching_end_sends_end_drag_flag() {
+        let server = MockServer::start(vec![
+            MockResponse::json(
+                200,
+                serde_json::json!({"status":"success","dtoken":"token","duration":1}),
+            )
+            .with_header("Set-Cookie", "_uid=42; Path=/"),
+            MockResponse::json(200, serde_json::json!({"isPassed":false})),
+            MockResponse::json(200, serde_json::json!({"isPassed":true})),
+        ])
+        .await;
+        let client = ChaoxingClient::new_with_endpoints(
+            Arc::new(Http::new("/nonexistent/cookies.txt").unwrap()),
+            Endpoints::all(&server.url),
+        );
+        let course = Course {
+            course_id: "10".into(),
+            clazz_id: "20".into(),
+            cpi: "30".into(),
+            ..Default::default()
+        };
+        let mut job = Job::new(JobType::Video);
+        job.jobid = "job".into();
+        job.objectid = "obj".into();
+
+        study_video(&client, &course, &job, 2.0, false)
+            .await
+            .unwrap();
+
+        let requests = server.requests();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[1].path.contains("playingTime=0"));
+        assert!(requests[1].path.contains("isdrag=3"));
+        assert!(requests[2].path.contains("playingTime=1"));
+        assert!(requests[2].path.contains("isdrag=4"));
     }
 
     #[tokio::test]

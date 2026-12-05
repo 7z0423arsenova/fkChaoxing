@@ -10,6 +10,7 @@ pub mod manual;
 pub mod matching;
 pub mod yanxi;
 
+use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -20,7 +21,7 @@ use tracing::{debug, error, info, warn};
 use crate::config::{Section, split_list, str_to_bool};
 use crate::http::Http;
 use crate::models::Question;
-use cache::{AnswerCache, DEFAULT_CACHE_FILE};
+use cache::AnswerCache;
 use check::check_answer;
 
 /// 题号候选：最多 3 位数字，可带常见分隔符。是否真的删除还要看后面是否紧跟题干。
@@ -206,7 +207,17 @@ impl Tiku {
         }
     }
 
+    #[cfg(test)]
     pub async fn from_config(section: &Section, http: &Arc<Http>) -> Result<Self> {
+        Self::from_config_with_cache(section, http, Path::new(cache::DEFAULT_CACHE_FILE)).await
+    }
+
+    /// 与 [`Self::from_config`] 相同，但可以指定答案缓存文件的位置。
+    pub async fn from_config_with_cache(
+        section: &Section,
+        http: &Arc<Http>,
+        cache_path: impl AsRef<Path>,
+    ) -> Result<Self> {
         let names = split_list(section.get_or("provider", ""));
         if names.is_empty() {
             info!("未找到题库配置, 已忽略题库功能");
@@ -253,22 +264,12 @@ impl Tiku {
         Ok(Self {
             providers,
             settings: TikuSettings::from_section(section),
-            cache: Some(Arc::new(AnswerCache::open(DEFAULT_CACHE_FILE))),
+            cache: Some(Arc::new(AnswerCache::open(cache_path.as_ref()))),
         })
     }
 
     pub fn is_disabled(&self) -> bool {
         self.providers.is_empty()
-    }
-
-    /// 供界面显示的答案来源，例如“言溪题库”或“AI大模型答题”。
-    pub fn label(&self) -> String {
-        match self.providers.as_slice() {
-            [] => "题库".to_owned(),
-            [provider] => provider.name(),
-            // The window shows one badge per question; the exact fallback provider is in the log.
-            _ => "题库".to_owned(),
-        }
     }
 
     /// 是否包含手动输入题库（手动作答时不受覆盖率限制）

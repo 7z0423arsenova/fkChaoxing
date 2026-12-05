@@ -96,7 +96,11 @@ impl TikuYanxi {
                 self.state.lock().unwrap_or_else(|e| e.into_inner()).times = times;
             }
             let answer = answer.trim();
-            return Ok((!answer.is_empty()).then(|| answer.to_owned()));
+            if crate::tiku::check::is_placeholder_answer(answer) {
+                info!("言溪题库没有该题的答案: {}", q.title);
+                return Ok(None);
+            }
+            return Ok(Some(answer.to_owned()));
         }
     }
 }

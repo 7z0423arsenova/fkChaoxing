@@ -1,304 +1,448 @@
-# 命令行使用教程
+# 命令行使用教程（v0.2）
 
-本项目使用 Rust 编写，从源码编译仅依赖 Rust 1.85 或更新版本。
+本教程对应 **fkChaoxing 0.2.0**。第一次用，建议先看第 1～3 节；后面的命令详解可以按需查。
 
-## 1. 编译
+支持 Linux x86_64、macOS（Intel / Apple Silicon）和 Windows x86_64。
 
-先按[安装教程](install.md)安装 Rust 1.85 或更新版本，然后在项目根目录执行：
+## 1. 安装
+
+### 1.1 预编译包（推荐，不需要 Rust）
+
+Linux / macOS：
 
 ```sh
-cargo build --release
+curl -fsSL https://raw.githubusercontent.com/7z0423arsenova/fkChaoxing/HEAD/scripts/install.sh -o /tmp/fk-install.sh
+sh /tmp/fk-install.sh
 ```
 
-编译后的程序是 `./target/release/fkChaoxing`；Windows PowerShell 使用 `.\target\release\fkChaoxing.exe`。
+Windows（PowerShell）：
 
-## 2. 准备配置
+```powershell
+# PowerShell 5.1 如果报 TLS 错误，先执行这一行
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-把 [template.ini](../template.ini) 复制为 `config.ini`，至少填写账号：
+irm https://raw.githubusercontent.com/7z0423arsenova/fkChaoxing/HEAD/scripts/install.ps1 -OutFile $env:TEMP\fk-install.ps1
+powershell -ExecutionPolicy Bypass -File $env:TEMP\fk-install.ps1
+```
+
+也可以到 [Releases](https://github.com/7z0423arsenova/fkChaoxing/releases) 手动下载压缩包。安装细节见[安装教程](install.md)。
+
+### 1.2 从源码安装
+
+需要 Rust 1.85 或更新版本：
+
+```sh
+cargo install --path . --locked
+```
+
+装完程序在 `~/.cargo/bin`（Windows 是 `%USERPROFILE%\.cargo\bin`）。验证版本：
+
+```sh
+fkChaoxing --version
+# fkChaoxing 0.2.0
+```
+
+### 1.3 加一个短命令
+
+```sh
+# bash / zsh：写入 ~/.bashrc 或 ~/.zshrc
+alias fk=fkChaoxing
+```
+
+```powershell
+# PowerShell：写入 $PROFILE
+Set-Alias fk fkChaoxing
+```
+
+后面的命令都可以把 `fkChaoxing` 换成 `fk`。
+
+## 2. 配置
+
+### 2.1 配置文件放在哪
+
+程序按以下顺序找 `config.ini`：
+
+1. `-c` / `--config` 指定的文件；
+2. 环境变量 `FKCHAOXING_CONFIG`；
+3. 当前目录的 `config.ini`；
+4. 可执行文件所在目录；
+5. 系统配置目录：
+   - Linux：`~/.config/fkChaoxing/config.ini`
+   - macOS：`~/Library/Application Support/fkChaoxing/config.ini`
+   - Windows：`%APPDATA%\fkChaoxing\config.ini`
+
+`cookies.txt`、`cache.json` 和 `fkChaoxing.log` 都放在配置文件同目录。把配置放到系统配置目录后，在任何目录运行都会复用同一份会话。
+
+第一次使用，把 [`template.ini`](../template.ini) 复制过去：
+
+```sh
+# Linux
+mkdir -p ~/.config/fkChaoxing
+cp template.ini ~/.config/fkChaoxing/config.ini
+```
+
+```powershell
+# Windows PowerShell
+New-Item -ItemType Directory -Force "$env:APPDATA\fkChaoxing" | Out-Null
+Copy-Item template.ini "$env:APPDATA\fkChaoxing\config.ini"
+```
+
+也可以继续放在项目目录，运行 `fkChaoxing -c config.ini ...`。
+
+### 2.2 最少配置
+
+至少填写账号密码：
 
 ```ini
 [common]
 use_cookies = false
 username = 13800000000
 password = 你的密码
-
-[tiku]
-provider =
 ```
 
-`provider` 留空表示不启用题库：视频、文档、阅读等任务照常执行，章节检测会被跳过。需要答题时再按模板里的注释配置题库或大模型。
+`use_cookies = false` 表示用账号密码登录；`true` 表示优先使用 `cookies.txt` 里的会话。
 
-公开题库（GO题）不需要 Token，可以直接这样配：
+### 2.3 固定课程
+
+把课程 ID 写进配置，之后 `fkChaoxing study` 不用再传 `--course-ids`：
+
+```ini
+[common]
+course_list = 123456789,123456790
+```
+
+课程 ID 用 `fkChaoxing courses` 查。没配置也没传参时，程序会在终端里列出课程让你选。
+
+### 2.4 题库（可选）
+
+不配置题库也能刷视频、文档、阅读；章节检测会跳过。需要自动答题时再配。
+
+公开题库 GO 题不需要 Token：
 
 ```ini
 [tiku]
 provider = TikuGo
 submit = false
 cover_rate = 0.8
-; 可选授权码；公共接口留空即可
-; go_authorization =
-; 查询间隔（秒）、失败重试次数、退避基数
-go_min_interval = 1.0
-go_retry_times = 3
-go_retry_backoff = 1.2
 ```
 
-题库没命中时想继续问大模型，用 `provider = TikuGo,AI`。自建开源题库则设 `provider = TikuAdapter`，并填写服务地址 `url`。
+题库没命中时继续问大模型：
 
-`config.ini` 默认从当前目录读取，也可以用 `-c` 指定其他位置。`cookies.txt`、`cache.json` 和日志始终写在当前工作目录。
-
-### 自动识别图片验证码（可选）
-
-学习通偶尔会返回图片验证码（反爬）。默认程序会停下等待人工处理；安装 [ddddocr](https://pypi.org/project/ddddocr/) 后，可以让程序自动识别并重发被拦截的请求：
-
-```sh
-python -m pip install ddddocr
+```ini
+[tiku]
+provider = TikuGo,AI
+endpoint = https://example.com/v1
+key = 你的 key
+model = 模型名
 ```
 
-然后在 `config.ini` 中开启：
+本机 Ollama：
+
+```ini
+[tiku]
+provider = AI
+llm_preset = ollama
+model = qwen3:4b-instruct
+```
+
+自建 TikuAdapter：
+
+```ini
+[tiku]
+provider = TikuAdapter
+url = http://127.0.0.1:8080
+```
+
+`submit = false` 表示只保存答案、不自动提交章节检测；确认题库质量后再改 `true`。
+
+### 2.5 验证码（可选）
+
+学习通偶尔返回图片验证码。开启内置 OCR 后自动识别并重发原请求：
 
 ```ini
 [captcha]
 enabled = true
-; 可选：指定 Python 解释器；留空自动尝试 python3、python
-; python = python3
-; 单次验证最多识别几次（默认 6）
 ; max_retries = 6
-; 每次识别前的等待秒数（默认 5）
 ; delay = 5
 ```
 
-ddddocr 完全在本机运行，不需要联网或 API Key。它只处理学习通的图片字符验证码；滑块、人脸等验证仍需在浏览器完成。如果日志提示无法启动 ddddocr，先确认 `python -m pip install ddddocr` 能成功导入，再用 `python` 指定正确的解释器。
+模型已经编进二进制，不需要 Python、ddddocr 或联网下载。它只处理图片字符验证码；滑块、人脸验证仍要在浏览器完成。
 
-## 3. 第一次运行
-
-先列出课程：
+## 3. 最短流程
 
 ```sh
-./target/release/fkChaoxing courses -c config.ini
+fkChaoxing              # 无参数：显示菜单
+fkChaoxing courses      # 列课程，拿课程 ID
+fkChaoxing study        # 刷课（用 course_list，或现场选）
+fkChaoxing homework     # 导出作业（默认不提交）
 ```
 
-每行依次是**课程 ID、班级 ID、课程名**。用第一列的课程 ID 开始学习：
+无参数菜单：
+
+```
+1) 列出课程
+2) 开始学习
+3) 导出作业
+4) 查看帮助
+0) 退出
+```
+
+`study` / `homework` 没指定课程时，会打印：
+
+```
+1. 课程一（课程 ID 123）
+2. 课程二（课程 ID 456）
+输入序号或课程 ID，逗号分隔；留空=全部：
+```
+
+输入 `1,2`、课程 ID，或者直接回车选全部。
+
+## 4. 命令详解
+
+### 4.1 courses
 
 ```sh
-./target/release/fkChaoxing study -c config.ini --course-ids 123456789
+fkChaoxing courses
 ```
 
-多个课程用英文逗号分隔：
+每行是：**课程 ID、班级 ID、课程名**。
 
 ```sh
-./target/release/fkChaoxing study -c config.ini --course-ids 123456789,123456790
+fkChaoxing courses --json
 ```
 
-默认视频倍速为 1、同时处理 4 个章节；可以临时调整：
+输出 JSON，字段包括 `courseId`、`clazzId`、`cpi`、`title`、`teacher`、`desc` 等，方便脚本处理。
+
+### 4.2 study
 
 ```sh
-./target/release/fkChaoxing study -c config.ini --course-ids 123456789 -s 1.5 -j 2
+fkChaoxing study
+fkChaoxing study --course-ids 123456789
+fkChaoxing study --course-ids 123456789,123456790
 ```
 
-默认会先尝试把媒体进度直接上报到结尾（`instant_complete = true`），服务器确认后立即完成；失败会自动回退到正常播放。要严格按播放进度上报可以关闭：
+常用参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| `--course-ids IDS` | 要学习的课程 ID，英文逗号分隔；不传则用 `course_list` 或现场选 |
+| `-s, --speed N` | 视频倍速，范围 1～2，默认 1 |
+| `-j, --jobs N` | 同时处理的章节数，默认 4 |
+| `--instant-complete true/false` | 先尝试直接把进度上报到结尾；默认 true |
+| `--work-enabled true/false` | 是否做章节检测答题；默认 true |
+| `--work-prefetch-enabled true/false` | 视频播放时提前查后续答案；默认 false |
+| `--submit true/false` | 达到覆盖率后是否自动提交章节检测；默认取 `[tiku] submit` |
+| `--cover-rate 0～1` | 自动提交所需的最低题库覆盖率；默认 0.8 |
+| `-a, --notopen-action retry/ask/continue` | 遇到未开放章节：重试 / 询问 / 跳过 |
+| `--retry-interval 秒` | 失败或未开放章节的重试等待；默认 1.0 |
+| `--add-learning-count` | 刷完任务点后增加章节学习次数 |
+| `--target-count N` | 章节学习次数目标，默认 100 |
+| `--use-cookies` | 用 `cookies.txt` 登录 |
+| `-u, --username` / `-p, --password` | 临时覆盖配置里的账号密码 |
+
+例子：
 
 ```sh
-./target/release/fkChaoxing study -c config.ini --course-ids 123456789 --instant-complete false
+# 1.5 倍速、同时 2 个章节，严格按播放进度上报
+fkChaoxing study --course-ids 123456789 -s 1.5 -j 2 --instant-complete false
+
+# 只刷视频，不做章节检测
+fkChaoxing study --course-ids 123456789 --work-enabled false
+
+# 未开放章节直接跳过
+fkChaoxing study --course-ids 123456789 -a continue
 ```
 
-只测试题库，不跑课程：
+默认会先尝试“拖到结尾”上报，服务器确认后立即完成；失败会自动回退到正常播放。想严格按播放进度走，用 `--instant-complete false`。
+
+### 4.3 homework
+
+默认**只导出、不提交**。
 
 ```sh
-./target/release/fkChaoxing ask "中国的首都是哪里？" -c config.ini \
-  -t single -o "A. 上海" -o "B. 北京"
+fkChaoxing homework --course-ids 123456789
 ```
 
-`ask` 的题型可选 `single`、`multiple`、`judgement`、`completion`、`short`。
-
-## 4. 后面怎么查命令
-
-不用背参数，直接查帮助：
+默认写到 `homework/课程名.md`。加 `--json` 同时输出同名 JSON：
 
 ```sh
-./target/release/fkChaoxing --help
-./target/release/fkChaoxing study --help
-./target/release/fkChaoxing courses --help
-./target/release/fkChaoxing ask --help
-./target/release/fkChaoxing homework --help
-./target/release/fkChaoxing replay --help
+fkChaoxing homework --course-ids 123456789 --json
 ```
 
-配置项的完整说明在 `template.ini` 的注释里；更多日志用 `-v`（DEBUG）或 `-vv`（TRACE）：
+其他参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| `--course-ids IDS` | 要处理的课程；不传则用 `course_list` 或现场选 |
+| `--work-id ID` | 只处理指定作业 |
+| `-o, --out DIR` | 输出目录，默认 `homework` |
+| `--json` | 同时输出 JSON |
+| `--auto` | 用题库/大模型生成答案预览（需要先配置 `[tiku]`） |
+| `--answers FILE` | 从答案 JSON 读取作答 |
+| `--dry-run` | 只构建提交表单并检查，不发请求 |
+| `--submit` | 真正提交；默认不提交 |
+| `--yes` | 非交互环境跳过确认（危险） |
+
+推荐流程：
 
 ```sh
-./target/release/fkChaoxing study -c config.ini --course-ids 123456789 -vv
+# 1. 导出题目
+fkChaoxing homework --course-ids 123456789 --json
+
+# 2. 生成答案预览（不提交）
+fkChaoxing homework --course-ids 123456789 --auto
+
+# 3. 人工修改 homework/xxx-answers.json 后，先 dry-run
+fkChaoxing homework --course-ids 123456789 \
+  --work-id 57600508 \
+  --answers homework/xxx-answers.json --dry-run
+
+# 4. 确认无误再提交
+fkChaoxing homework --course-ids 123456789 \
+  --work-id 57600508 \
+  --answers homework/xxx-answers.json --submit
 ```
 
-退出码：`0` 成功，`1` 运行失败，`2` 命令行参数错误。
+答案 JSON 里 `answers` 的值：
 
-## 5. 抓包重放音频/视频进度
+- 单选：`"C"`；
+- 多选：`"ABD"`、`"A,B,D"` 或数组；
+- 判断：`"对"`/`"错"`、`"true"`/`"false"` 或 `"A"`/`"B"`；
+- 填空：按空顺序写数组；
+- 简答：写字符串。
 
-`study` 直接构造进度上报报文；`replay` 走另一条路：先用浏览器真实播放一次，把播放器发出的进度请求抓成 HAR，再由程序按抓包顺序重放。适合任务已经播放过但没有确认完成，或者想用一份抓包补完本地/云端 MP3 对应任务的情况。
+自动提交会消耗作答次数，部分课程只能交一次；**先预览、人工核对**。代码题、连线题等特殊题型不支持自动提交。
 
-### 5.1 抓包
+### 4.4 ask
 
-1. Chrome 或 Edge 打开学习通任务页面，按 F12 → Network，过滤 `multimedia/log`。
-2. 从头播放目标音频/视频。媒体文件在本地还是云端都可以，重放只依赖报文，不依赖文件位置。
-3. 播放到结尾后，在 Network 面板右键 → “Save all as HAR with content”，保存为 `capture.har`。
-
-HAR 里包含 Cookie 和课程参数；仓库已默认忽略 `*.har`，不要提交或发给他人。
-
-### 5.2 先预览
+只测题库/大模型，不跑课程：
 
 ```sh
-./target/release/fkChaoxing replay capture.har --dry-run
+fkChaoxing ask "中国的首都是哪里？" -t single -o "A. 上海" -o "B. 北京"
 ```
 
-程序会按 HAR 的 `startedDateTime` 排序，列出匹配到的 `/mooc-ans/multimedia/log/` 报文。只看音频：
+| 参数 | 说明 |
+| --- | --- |
+| `-t, --type` | `single`、`multiple`、`judgement`、`completion`、`short`，默认 `single` |
+| `-o, --option` | 选项，可以重复写 |
+| `--course` | 课程名，作为大模型上下文 |
+| `--use-cache` | 允许命中本地答案缓存（默认绕过缓存） |
+
+### 4.5 replay：抓包重放媒体进度
+
+适合任务已经播放过但没被确认完成，或者想用一份浏览器抓包补发进度。
+
+1. 浏览器打开学习通任务页，F12 → Network，过滤 `multimedia/log`；
+2. 从头播放目标音频/视频；
+3. 播放到结尾后，右键 → “Save all as HAR with content”，保存为 `capture.har`。
+
+先预览：
 
 ```sh
-./target/release/fkChaoxing replay capture.har --media audio --dry-run
+fkChaoxing replay capture.har --dry-run
+fkChaoxing replay capture.har --media audio --dry-run
 ```
 
-### 5.3 真实重放
+真实重放：
 
 ```sh
-./target/release/fkChaoxing replay capture.har --media audio
+fkChaoxing replay capture.har --media audio
 ```
 
-- 默认使用 `cookies.txt`；没有有效 Cookie 时回退到 HAR 里的 `Cookie` 头。
-- `--login` 用配置文件里的账号密码重新登录并刷新 `cookies.txt`（抓包 Cookie 过期时用）。
-- `--use-capture-cookies` 强制使用 HAR 里的 Cookie。
-- 默认每条间隔 2000 ms；`--delay-ms 5000` 放慢，`--delay-ms 0` 不限速。
-- 收到 `isPassed=true` 后停止；`--limit` 只发前 N 条，`--object-id` / `--jobid` 只发指定任务。
-- 默认把 `_t` 刷新为当前时间（`enc` 不包含 `_t`，签名不受影响）；要原样保留加 `--keep-captured-t`。
-- 服务器最后仍未确认完成时命令返回失败；抓包不完整时可加 `--allow-incomplete` 只做尽力重放。
+常用参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| `--media all/audio/video` | 只重放指定类型，默认 `all` |
+| `--delay-ms N` | 相邻报文间隔，默认 2000 ms |
+| `--limit N` | 最多发送 N 条 |
+| `--object-id` / `--jobid` | 只重放指定任务 |
+| `--cookies FILE` | 指定 `cookies.txt`；默认用配置同目录 |
+| `--login` | 用配置账号密码重新登录并刷新 cookies |
+| `--use-capture-cookies` | 强制使用 HAR 里的 Cookie |
+| `--keep-captured-t` | 保留抓包里的 `_t`（默认刷新为当前时间） |
+| `--stop-on-passed true/false` | 收到 `isPassed=true` 后停止，默认 true |
+| `--continue-on-error` | 单条失败后继续 |
+| `--allow-incomplete` | 服务器最后没确认完成也返回成功 |
 
 注意：
 
-- `enc` 与 `playingTime`/`duration` 绑定，重放不能改这两个值，否则程序会提示签名不一致，服务器也会拒绝。
-- 服务器可能检查真实时间间隔。间隔太短被拒时，调大 `--delay-ms`，或直接用 `study` 正常播放。
-- 只重放自己的账号和课程，并遵守平台规则。
+- `enc` 和 `playingTime`/`duration` 绑定，不能改；改了会签名不一致。
+- 服务器可能检查真实时间间隔；被拒时调大 `--delay-ms`，或直接用 `study` 正常播放。
+- HAR 里有 Cookie 和课程参数，不要分享或提交。
 
-## 6. 导出作业题目与提交
-
-`homework` 可以只读取课程“作业”栏目里的作业列表和题目，导出成 Markdown（可选 JSON），也可以用题库/大模型或手写答案生成作答，确认后再提交。默认**不会提交**，提交必须显式加 `--submit`。
-
-先查课程 ID：
+### 4.6 completions：补全
 
 ```sh
-./target/release/fkChaoxing courses -c config.ini
+# bash
+fkChaoxing completions bash > ~/.local/share/bash-completion/completions/fkChaoxing
+
+# zsh
+fkChaoxing completions zsh > ~/.zfunc/_fkChaoxing
+
+# fish
+fkChaoxing completions fish > ~/.config/fish/completions/fkChaoxing.fish
+
+# PowerShell
+fkChaoxing completions powershell | Out-String | Invoke-Expression
 ```
 
-再导出指定课程（例如嵌入式）：
+可选 `bash`、`zsh`、`fish`、`powershell`、`elvish`。
 
-```sh
-./target/release/fkChaoxing homework -c config.ini --course-ids 265855129
-```
+## 5. 配置项速查
 
-默认写到 `homework/课程名.md`。同时输出一份 JSON：
+完整注释见 [`template.ini`](../template.ini)。
 
-```sh
-./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 --json
-```
+| 节 | 键 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `[common]` | `use_cookies` | `false` | 优先用 cookies.txt 登录 |
+| | `username` / `password` | 空 | 学习通账号密码 |
+| | `course_list` | 空 | 默认课程 ID，逗号分隔 |
+| | `speed` | `1` | 视频倍速 1～2 |
+| | `jobs` | `4` | 同时处理的章节数 |
+| | `work_enabled` | `true` | 是否做章节检测 |
+| | `instant_complete` | `true` | 先尝试直接上报到结尾 |
+| | `work_prefetch_enabled` | `false` | 提前查后续答案 |
+| `[tiku]` | `provider` | 空 | `TikuGo`、`AI`、`TikuAdapter`、`TikuYanxi` 或组合 |
+| | `submit` | `false` | 是否自动提交章节检测 |
+| | `cover_rate` | `0.8` | 自动提交所需覆盖率 |
+| | `delay` | `0` | 题目间等待秒数 |
+| `[captcha]` | `enabled` | `false` | 是否启用内置 OCR |
+| | `max_retries` | `6` | 单次验证最多识别几次 |
+| | `delay` | `5` | 每次识别前等待秒数 |
+| | `timeout` | `30` | 单次识别超时秒数 |
 
-其他用法：
+## 6. 日志、退出码和排错
 
-```sh
-# 只导出某一份作业（作业 ID 可从网页 URL 或导出的 JSON 里看）
-./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 --work-id 57600508
+- 默认只输出重要信息；`-v` 开 DEBUG，`-vv` 开 TRACE。
+- 终端日志之外，还会写 `fkChaoxing.log`（配置文件同目录，TRACE 级别，超过 10 MB 自动轮转）。
+- 退出码：`0` 成功，`1` 运行失败，`2` 命令行参数错误。
 
-# 指定输出目录
-./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 -o my-homework
-```
+常见问题：
 
-说明：
+**找不到配置文件**
 
-- 未在命令行写 `--course-ids` 时，会读取 `config.ini` 里的 `course_list`。
-- 导出的题目保留页面实际显示的选项顺序（学习通会打乱选项），图片会写成 Markdown 图片链接。
-- 已保存的草稿/作答会以引用形式附在题目下面；未作答则为空。
-- 作业列表或详情页触发验证码/安全验证时，程序会按 `[captcha]` 配置尝试处理，失败则跳过该作业并继续。
+按提示把 `template.ini` 复制到对应系统配置目录，或者用 `-c` 指定。
 
-### 6.1 生成答案并预览
+**登录失败**
 
-用题库/大模型自动作答，但先不提交：
+先用 `fkChaoxing courses` 确认账号密码；如果触发滑块/人脸验证，需要在浏览器里完成，图片字符验证码才由内置 OCR 处理。
 
-```sh
-./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 --auto
-```
+**遇到验证码/安全验证**
 
-程序会打印每道题的答案，并在 `homework/` 下生成 `<课程名>-answers.json`。文件里带题目文本方便对照，只需要修改 `answers` 里的值：
+开启 `[captcha] enabled = true`。程序会保存 `verification-<pid>-<时间>.html`，里面可能包含会话信息，不要分享。
 
-```json
-{
-  "57600508": {
-    "title": "第四五六章 作业（大四选修）",
-    "answers": {
-      "405631708": "C",
-      "405631715": ["A", "B"],
-      "405631713": "对",
-      "405631545": ["32", "哈佛"],
-      "405631554": "内核、存储器、外设和总线"
-    },
-    "questions": {
-      "405631708": "1. 单选题 下图所示为一汇编调C的工程……"
-    }
-  }
-}
-```
+**视频进度不确认 / HTTP 403**
 
-也支持把 `questionId` 直接放在作业对象下的旧格式，程序会自动识别。
+先用 `-s 1 -j 1` 降低速度重试；403 时程序会刷新 `dtoken`、必要时自动重登并切换 `rt`。
 
-- 选择题填页面实际显示的字母（A/B/C/D）。
-- 多选题可以写 `"ABD"`、`"A,B,D"` 或数组。
-- 判断题可以写 `"对"/"错"`、`"true"/"false"` 或 `"A"/"B"`。
-- 填空题按空顺序写成数组；简答题写字符串。
+**章节检测没有答案**
 
-改完后用 `--answers` 重新预览：
-
-```sh
-./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 \
-  --work-id 57600508 --answers homework/嵌入式系统原理与应用2026-2027-1-answers.json
-```
-
-### 6.2 先 dry-run 检查表单
-
-```sh
-./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 \
-  --work-id 57600508 --answers homework/嵌入式系统原理与应用2026-2027-1-answers.json --dry-run
-```
-
-`--dry-run` 会构建提交表单、检查每道题是否都有答案，但不会发提交请求。
-
-### 6.3 提交
-
-```sh
-./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 \
-  --work-id 57600508 --answers homework/嵌入式系统原理与应用2026-2027-1-answers.json \
-  --submit
-```
-
-交互终端会逐份作业询问 `确认提交《...》？[y/N]`。非交互环境（脚本、CI）必须加 `--yes`：
-
-```sh
-./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 \
-  --work-id 57600508 --answers homework/embedded-answers.json --submit --yes
-```
-
-也可以把 `--auto` 和 `--submit` 一起用，让程序自动作答并提交：
-
-```sh
-./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 --auto --submit
-```
-
-注意：
-
-- 自动提交会消耗作业作答次数；部分课程只允许作答一次。**建议先 `--auto` 导出答案，人工核对后再 `--submit`。**
-- 题库/大模型的答案不保证正确，提交前务必检查。
-- 提交前会请求 `/mooc-ans/work/validate`；如果服务器要求验证码，程序会停止并提示先在浏览器完成验证。
-- 目前自动提交支持单选、多选、判断、填空、简答；其他特殊题型（如代码题、连线题）会提示不支持，不会盲目提交。
+确认 `[tiku] provider` 配好了；`provider` 为空时只刷视频，不做章节检测。
 
 ## 7. 安全与合规
 
-- `config.ini`、`cookies.txt`、`cache.json` 和 `fkChaoxing.log` 可能包含账号、会话或课程信息，不要提交到 Git，也不要发给他人。程序会把 Cookie 和日志权限收紧到仅当前用户可读。
-- 请只操作自己的账号，并遵守学校和学习通平台的规定。
-- 遇到验证码/安全验证时程序默认会停止；开启 `[captcha] enabled = true` 并安装 ddddocr 后，会尝试自动识别图片验证码并重发原请求。滑块、人脸等验证仍需在浏览器完成。日志会记录触发验证的接口 URL，并把完整页面保存为 `verification-<pid>-<时间>.html`，方便确认是登录、视频状态还是章节检测被拦。验证页面可能包含会话信息，不要分享或提交。
-- 视频状态/进度接口返回 403 时，程序会先刷新 `dtoken` 和媒体状态，必要时用配置中的账号密码自动重新登录，并切换 `rt` 后重试；仍然失败才把章节交给上层的 5 次重试。重登使用独立 Cookie 会话，密码错误或验证码失败不会清掉其他并发章节正在用的会话；失败后 10 秒内不重复尝试。
-- 自动提交的答案正确率无法保证；重要测验请人工核对。
-- 倍速和并发都有平台限制，程序不会突破这些限制。遇到进度不确认或验证码时，建议先用 `-s 1 -j 1` 重试。
+- `config.ini`、`cookies.txt`、`cache.json`、`fkChaoxing.log` 可能包含账号、会话和课程信息，不要提交到 Git，也不要发给他人。
+- 只操作自己的账号，遵守学校和平台规则。
+- 自动答题的正确率无法保证；重要作业/测验请人工核对。
+- 倍速和并发不要开得过高；遇到风控先用低倍速、低并发重试。

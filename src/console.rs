@@ -5,21 +5,14 @@
 //! 否则提示信息会被刷屏淹没。
 
 use std::io::{self, BufRead, IsTerminal, Write};
-use std::sync::{
-    LazyLock, Mutex,
-    atomic::{AtomicU64, Ordering},
-};
+use std::sync::{LazyLock, Mutex};
 
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 
 pub static CONSOLE: LazyLock<Console> = LazyLock::new(Console::new);
 
-static NEXT_PROGRESS_ID: AtomicU64 = AtomicU64::new(1);
-
-/// 每个并发任务持有自己的进度条；非终端输出使用结构化事件供桌面端更新。
+/// 每个并发任务持有自己的进度条。
 pub struct TaskProgress {
-    id: u64,
-    label: String,
     bar: ProgressBar,
     finished: bool,
 }
@@ -38,15 +31,11 @@ impl TaskProgress {
             .progress_chars("=>-"),
         );
         bar.set_prefix("学习中");
-        bar.set_message(label.clone());
-        let progress = Self {
-            id: NEXT_PROGRESS_ID.fetch_add(1, Ordering::Relaxed),
-            label,
+        bar.set_message(label);
+        Self {
             bar,
             finished: false,
-        };
-        progress.emit("running");
-        progress
+        }
     }
 
     pub fn update(&self, position: u64, total: u64) {
@@ -55,7 +44,6 @@ impl TaskProgress {
         }
         self.bar.set_length(total);
         self.bar.set_position(position.min(total));
-        self.emit("running");
     }
 
     pub fn finish(&mut self, success: bool) {
@@ -63,28 +51,14 @@ impl TaskProgress {
             self.bar.set_position(self.bar.length().unwrap_or(0));
         }
         self.finished = true;
-        self.emit(if success { "done" } else { "failed" });
         self.bar.finish_and_clear();
         CONSOLE.multi.remove(&self.bar);
-    }
-
-    fn emit(&self, state: &str) {
-        // TTY 由 indicatif 原地刷新；管道中不能发送 ANSI 光标控制序列。
-        if !io::stderr().is_terminal() {
-            let event = serde_json::json!({
-                "id": self.id.to_string(), "label": self.label,
-                "position": self.bar.position(), "total": self.bar.length().unwrap_or(0),
-                "state": state,
-            });
-            tracing::info!("[progress] {event}");
-        }
     }
 }
 
 impl Drop for TaskProgress {
     fn drop(&mut self) {
         if !self.finished {
-            self.emit("failed");
             self.bar.finish_and_clear();
             CONSOLE.multi.remove(&self.bar);
         }
@@ -203,63 +177,5 @@ pub fn read_line(message: &str) -> Option<String> {
     match io::stdin().lock().read_line(&mut line) {
         Ok(0) | Err(_) => None,
         Ok(_) => Some(line.trim_end_matches(['\r', '\n']).to_owned()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Arc;
-
-    #[derive(Clone)]
-    struct Capture(Arc<Mutex<Vec<u8>>>);
-
-    impl Write for Capture {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn progress_events_keep_task_identity_and_finish_on_error() {
-        if io::stderr().is_terminal() {
-            return;
-        }
-        let output = Arc::new(Mutex::new(Vec::new()));
-        let capture = Capture(output.clone());
-        let subscriber = tracing_subscriber::fmt()
-            .without_time()
-            .with_ansi(false)
-            .with_target(false)
-            .with_writer(move || capture.clone())
-            .finish();
-        tracing::subscriber::with_default(subscriber, || {
-            let mut first = TaskProgress::new("同名视频".into(), 100);
-            let second = TaskProgress::new("同名视频".into(), 100);
-            first.update(20, 100);
-            second.update(50, 100);
-            first.finish(true);
-            // Drop represents an error or cancellation during an async task.
-            drop(second);
-        });
-        let text = String::from_utf8(output.lock().unwrap().clone()).unwrap();
-        let events: Vec<serde_json::Value> = text
-            .lines()
-            .map(|line| serde_json::from_str(line.split_once("[progress] ").unwrap().1).unwrap())
-            .collect();
-        assert_eq!(events.len(), 6);
-        assert_ne!(events[0]["id"], events[1]["id"]);
-        assert_eq!(events[0]["id"], events[2]["id"]);
-        assert_eq!(events[1]["id"], events[3]["id"]);
-        assert_eq!(events[2]["position"], 20);
-        assert_eq!(events[3]["position"], 50);
-        assert_eq!(events[4]["state"], "done");
-        assert_eq!(events[4]["position"], 100);
-        assert_eq!(events[5]["state"], "failed");
-        assert_eq!(events[5]["position"], 50);
     }
 }

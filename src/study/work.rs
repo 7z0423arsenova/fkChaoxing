@@ -21,7 +21,6 @@ use super::VerificationRequired;
 pub struct WorkTarget<'a> {
     pub course: &'a Course,
     pub job: &'a Job,
-    pub chapter: &'a str,
     pub info: &'a JobInfo,
 }
 
@@ -232,12 +231,7 @@ async fn submit_work_round(
     query_delay: f64,
     force_submit: bool,
 ) -> Result<Option<WorkSubmission>> {
-    let WorkTarget {
-        course,
-        job,
-        chapter,
-        info,
-    } = target;
+    let WorkTarget { course, job, info } = target;
     let work_id = job.jobid.strip_prefix("work-").unwrap_or(&job.jobid);
     let Some(mut form) = fetch_work_form(client, course, job, info).await? else {
         return Ok(None);
@@ -271,31 +265,6 @@ async fn submit_work_round(
         && (tiku.is_manual()
             || covered as f64 / count as f64 >= tiku.settings.cover_rate
             || force_submit);
-    let source = tiku.label();
-    for (index, (question, (value, hit))) in form.questions.iter().zip(resolved.iter()).enumerate()
-    {
-        crate::ui::answer(
-            &course.title,
-            &course.clazz_id,
-            chapter,
-            index + 1,
-            count,
-            question.q_type.display(),
-            &question.title,
-            if *hit { &source } else { "随机兜底" },
-            *hit,
-            value,
-            submit,
-        );
-    }
-    crate::ui::work(
-        &course.title,
-        &course.clazz_id,
-        chapter,
-        count,
-        covered,
-        submit,
-    );
     populate_answers(&mut form, &resolved, submit);
     let submission = WorkSubmission {
         submitted: submit,

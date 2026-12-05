@@ -20,4 +20,14 @@ fkChaoxing 第三方来源说明
 - 许可证：GPL-3.0
 - 说明：字体字符与哈希值的映射数据，用于解析学习通的加密字体。
 
-本项目是独立的 Rust 实现，不是 Samueli924/chaoxing 的官方分支。
+验证码识别模型
+--------------
+
+- 文件：resource/ddddocr/common_old.onnx、resource/ddddocr/charset.json
+- 来源：ddddocr 1.6.1（https://github.com/sml2h3/ddddocr）
+- 许可证：MIT，全文见 resource/ddddocr/LICENSE
+- 说明：ddddocr 的验证码 OCR 模型和字符集。为了用纯 Rust 的 tract 推理，
+  模型把 com.microsoft.DynamicQuantizeLSTM 换成了标准 ONNX LSTM，int8 权重
+  改为运行时反量化；转换脚本和校验值见 resource/ddddocr/README.md。
+
+本项目是独立的 Rust 实现，不是 Samueli924/chaoxing 或 ddddocr 的官方分支。

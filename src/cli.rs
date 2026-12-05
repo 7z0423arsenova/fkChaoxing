@@ -12,20 +12,19 @@ use crate::models::QuestionType;
     name = "fkChaoxing",
     version,
     about = "超星学习通 Rust 命令行工具：课程任务、作业导出与题库查询",
-    after_help = "示例:\n  fkChaoxing courses -c config.ini\n  fkChaoxing study -c config.ini --course-ids 课程ID\n  fkChaoxing ask \"中国的首都是哪里？\" -c config.ini -o \"A. 上海\" -o \"B. 北京\"\n  fkChaoxing replay capture.har --media audio --dry-run"
+    after_help = "示例:\n  fkChaoxing courses\n  fkChaoxing study\n  fkChaoxing homework --course-ids 课程ID\n  fkChaoxing ask \"中国的首都是哪里？\" -o \"A. 上海\" -o \"B. 北京\"\n  fkChaoxing replay capture.har --media audio --dry-run"
 )]
 pub struct Cli {
-    /// 使用配置文件运行程序（命令行中显式给出的参数会覆盖配置文件）
+    /// 配置文件；默认依次查找 ./config.ini、可执行文件目录和系统配置目录
     #[arg(short, long, global = true, value_name = "FILE")]
-    #[arg(default_value = "config.ini")]
-    pub config: PathBuf,
+    pub config: Option<PathBuf>,
 
     /// 输出调试日志（-v 为 DEBUG，-vv 为 TRACE）
     #[arg(short, long, alias = "debug", action = ArgAction::Count, global = true)]
     pub verbose: u8,
 
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 #[derive(Debug, Default, Args)]
@@ -104,9 +103,15 @@ pub enum Command {
     Homework(HomeworkArgs),
     /// 从 HAR 抓包中按顺序重放学习通音频/视频进度报文
     Replay(ReplayArgs),
+    /// 生成 shell 补全脚本
+    Completions {
+        /// 目标 shell
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, Default, Args)]
 pub struct CoursesArgs {
     /// 以 JSON 格式输出
     #[arg(long)]
@@ -142,6 +147,22 @@ pub struct HomeworkArgs {
     /// 跳过交互确认（危险；建议先预览答案）
     #[arg(long)]
     pub yes: bool,
+}
+
+impl Default for HomeworkArgs {
+    fn default() -> Self {
+        Self {
+            course_ids: None,
+            work_id: None,
+            out: PathBuf::from("homework"),
+            json: false,
+            answers: None,
+            auto: false,
+            submit: false,
+            dry_run: false,
+            yes: false,
+        }
+    }
 }
 
 #[derive(Debug, Args)]
@@ -215,9 +236,9 @@ pub struct ReplayArgs {
     #[arg(long)]
     pub login: bool,
 
-    /// cookies.txt 路径
-    #[arg(long, default_value = "cookies.txt", value_name = "FILE")]
-    pub cookies: PathBuf,
+    /// cookies.txt 路径；默认使用配置文件同目录，找不到配置时为当前目录
+    #[arg(long, value_name = "FILE")]
+    pub cookies: Option<PathBuf>,
 
     /// 重放结束后服务器仍未确认完成，也返回成功
     #[arg(long)]
@@ -264,9 +285,9 @@ impl From<AskType> for QuestionType {
 
 impl Cli {
     /// 合并配置文件与命令行参数，得到最终配置。
-    pub fn build_config(&self) -> anyhow::Result<AppConfig> {
-        let mut cfg = AppConfig::from_file(&self.config)?;
-        if let Command::Study(options) = &self.command {
+    pub fn build_config(&self, path: &std::path::Path) -> anyhow::Result<AppConfig> {
+        let mut cfg = AppConfig::from_file(path)?;
+        if let Some(Command::Study(options)) = &self.command {
             options.apply_overrides(&mut cfg.common);
             options.apply_tiku_overrides(&mut cfg.tiku);
         }
@@ -351,7 +372,7 @@ mod tests {
     fn cli_overrides_config_values() {
         let cli = parse(&["chaoxing", "study", "-s", "5", "-j", "2", "--debug"]);
         let mut common = CommonConfig::default();
-        let Command::Study(options) = cli.command else {
+        let Some(Command::Study(options)) = cli.command else {
             panic!("expected study")
         };
         options.apply_overrides(&mut common);
@@ -378,7 +399,7 @@ mod tests {
             (vec!["chaoxing", "study"], true, true),
         ] {
             let cli = parse(&args);
-            let Command::Study(options) = cli.command else {
+            let Some(Command::Study(options)) = cli.command else {
                 panic!("expected study")
             };
             let mut common = CommonConfig {
@@ -407,7 +428,7 @@ mod tests {
             (vec!["chaoxing", "study"], true, true),
         ] {
             let cli = parse(&args);
-            let Command::Study(options) = cli.command else {
+            let Some(Command::Study(options)) = cli.command else {
                 panic!("expected study")
             };
             let mut common = CommonConfig {
@@ -441,7 +462,7 @@ mod tests {
             ),
         ] {
             let cli = parse(&args);
-            let Command::Study(options) = cli.command else {
+            let Some(Command::Study(options)) = cli.command else {
                 panic!("expected study")
             };
             let mut tiku = Section::default();
@@ -468,8 +489,11 @@ mod tests {
         let cli = parse(&[
             "chaoxing", "ask", "题目", "-t", "multiple", "-o", "A. 1", "-o", "B. 2", "-c", "x.ini",
         ]);
-        assert_eq!(cli.config.as_path(), std::path::Path::new("x.ini"));
-        let Command::Ask(ask) = cli.command else {
+        assert_eq!(
+            cli.config.as_ref().unwrap().as_path(),
+            std::path::Path::new("x.ini")
+        );
+        let Some(Command::Ask(ask)) = cli.command else {
             panic!("expected ask")
         };
         assert_eq!(ask.options.len(), 2);
@@ -479,10 +503,13 @@ mod tests {
     #[test]
     fn courses_subcommand_supports_machine_readable_output() {
         let cli = parse(&["chaoxing", "courses", "--json", "-c", "x.ini"]);
-        assert_eq!(cli.config.as_path(), std::path::Path::new("x.ini"));
+        assert_eq!(
+            cli.config.as_ref().unwrap().as_path(),
+            std::path::Path::new("x.ini")
+        );
         assert!(matches!(
             cli.command,
-            Command::Courses(CoursesArgs { json: true })
+            Some(Command::Courses(CoursesArgs { json: true }))
         ));
     }
 
@@ -507,8 +534,11 @@ mod tests {
             ],
         ] {
             let cli = parse(&args);
-            assert_eq!(cli.config.as_path(), std::path::Path::new("config.ini"));
-            let Command::Study(options) = cli.command else {
+            assert_eq!(
+                cli.config.as_ref().unwrap().as_path(),
+                std::path::Path::new("config.ini")
+            );
+            let Some(Command::Study(options)) = cli.command else {
                 panic!("expected study")
             };
             assert_eq!(options.course_ids.as_deref(), Some("1,2"));
