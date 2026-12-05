@@ -1,62 +1,75 @@
 # :computer: fkChaoxing · 超星学习通任务工具
 
-> 超星学习通 Rust 命令行工具，支持课程登录、章节任务、作业导出与提交及题库答题。首次使用建议从[命令行教程](docs/cli.md)开始。核心尚未用真实课程做端到端验证。
+> 超星学习通 Rust 命令行工具，支持课程登录、章节任务、作业导出与提交及题库答题。首次使用建议从[命令行教程](docs/cli.md)开始。
 
-Linux、macOS 和 Windows 的构建与测试由 [CI](.github/workflows/main.yml) 分别检查。
+Linux、macOS 和 Windows 的构建与测试由 [CI](.github/workflows/main.yml) 分别检查。不想装 Rust 的话，可以直接用 [Releases](https://github.com/7z0423arsenova/fkChaoxing/releases) 里的预编译包，或运行 `scripts/install.sh` / `scripts/install.ps1`（见[安装教程](docs/install.md)）。
 
 ## 功能
 
 - 课程登录、章节任务：视频、音频、文档、阅读、直播和章节检测答题。
 - 题库答题：支持多个题库按顺序回退，也可以接入兼容 OpenAI 接口的大模型或本机 Ollama。
 - 作业题目导出与提交：读取作业列表和题目，导出 Markdown/JSON；可用题库/大模型或手写答案生成作答，确认后提交（默认只预览，不提交）。
-- 可选 ddddocr：自动识别学习通反爬图片验证码，默认关闭。
+- 可选内置 OCR：自动识别学习通反爬图片验证码，默认关闭；模型随二进制提供，无需安装 Python。
 
 ## 快速开始
 
-先按[安装教程](docs/install.md)准备 Rust 1.85 或更新版本，然后在项目根目录编译：
+先按[安装教程](docs/install.md)准备 Rust 1.85 或更新版本，然后在项目根目录安装到 PATH：
 
 ```sh
-cargo build --release
+cargo install --path . --locked
 ```
 
-复制[精简配置模板](template.ini)为 `config.ini` 并填写账号后，可先列出课程再开始学习。完整的编译、列出课程、运行指定课程、单题查询、作业导出与提交命令见[命令行教程](docs/cli.md)。
+复制[精简配置模板](template.ini)为 `config.ini` 并填写账号后，直接运行即可：
+
+```sh
+fkChaoxing courses
+fkChaoxing study
+```
+
+不带子命令运行 `fkChaoxing` 会显示简单菜单；`study` / `homework` 没指定课程时会在终端里列出课程让你选。完整的编译、课程、单题查询、作业导出与提交命令见[命令行教程](docs/cli.md)。
 
 如果已经用浏览器真实播放过、想把抓到的进度报文按顺序补发，可以使用 `replay` 子命令，步骤见同一篇教程的「抓包重放音频/视频进度」。
 
 ## 配置
 
-配置文件使用 UTF-8 INI 格式，模板见 [`template.ini`](template.ini)。常用设置包括：
+配置文件使用 UTF-8 INI 格式，模板见 [`template.ini`](template.ini)。默认会查找当前目录 `config.ini`、可执行文件目录和系统配置目录，具体路径见[命令行教程](docs/cli.md)。常用设置包括：
 
 - `[common]`：账号、课程 ID、倍速、并发章节数、章节检测答题开关。
 - `[tiku]`：题库类型、自动提交、覆盖率，以及 AI 接口或本机 Ollama。
-- `[captcha]`：可选的 ddddocr 验证码识别。
+- `[captcha]`：可选的内置 OCR 验证码识别。
 
-需要自动识别学习通反爬图片验证码时，先安装 [ddddocr](https://pypi.org/project/ddddocr/)：
-
-```sh
-python -m pip install ddddocr
-```
-
-然后在 `config.ini` 中开启：
+需要自动识别学习通反爬图片验证码时，在 `config.ini` 中开启即可：
 
 ```ini
 [captcha]
 enabled = true
-; 可选：指定 Python 解释器；留空自动尝试 python3、python
-; python = python3
 ; max_retries = 6
 ; delay = 5
 ```
 
-ddddocr 只处理图片字符验证码，滑块、人脸等验证仍需在浏览器完成。
+识别模型（ddddocr 的 `common_old.onnx`）已经编进二进制，不需要安装 Python、ddddocr 或其他依赖，也不会联网下载模型。它只处理图片字符验证码，滑块、人脸等验证仍需在浏览器完成。
 
 ## 清理与卸载
 
 清理前先退出程序，确认没有正在运行的学习任务。
 
-### 源码与运行数据
+### 预编译安装
 
-如果不再需要，直接删除项目目录即可。想保留源码但清理构建产物和运行数据，在项目根目录执行：
+- Linux / macOS（`scripts/install.sh`）：删除 `~/.local/bin/fkChaoxing` 与 `~/.local/bin/fk`（或你通过 `FKCHAOXING_INSTALL_DIR` 指定的目录）。
+- Windows（`scripts/install.ps1`）：删除 `%LOCALAPPDATA%\fkChaoxing\bin`（包含 `fkChaoxing.exe` 与 `fk.cmd`），并按需从用户 `PATH` 中移除该路径。
+- 通过 `cargo install --path .` 安装：运行 `cargo uninstall fkchaoxing`。
+
+### 配置与运行数据
+
+如果把配置放在系统标准目录，确认不再需要后可删除对应目录（内含 `config.ini`、`cookies.txt`、`cache.json`、`fkChaoxing.log*`，删除后不可恢复）：
+
+- Linux：`~/.config/fkChaoxing`
+- macOS：`~/Library/Application Support/fkChaoxing`
+- Windows：`%APPDATA%\fkChaoxing`
+
+### 源码与当前目录运行数据
+
+如果不再需要，直接删除项目目录即可。想保留源码但清理构建产物和当前目录的运行数据，在项目根目录执行：
 
 ```sh
 cargo clean
@@ -65,22 +78,6 @@ rm -rf config.ini config.local.ini cookies.txt cache.json \
 ```
 
 `cargo clean` 只删除 Rust 构建产物；`config.ini`、`cookies.txt` 等文件包含账号和会话信息，删除后不可恢复。
-
-### ddddocr（可选）
-
-如果 ddddocr 装在独立虚拟环境里，直接删除虚拟环境目录即可。例如：
-
-```sh
-rm -rf ~/.local/share/fkChaoxing/ddddocr-venv
-```
-
-如果装在系统 Python 中：
-
-```sh
-python -m pip uninstall ddddocr
-```
-
-不需要为了卸载 ddddocr 一并删除 numpy、onnxruntime、opencv 等公共依赖，除非你确认其他程序也不再使用它们。
 
 ## 参考项目与致谢
 
