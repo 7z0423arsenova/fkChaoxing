@@ -197,10 +197,12 @@ async fn process_chapter(
     let mut prefetch = PrefetchTask::start(
         client,
         tiku,
-        course,
-        point,
-        &jobs,
-        &info,
+        PrefetchTarget {
+            course,
+            point,
+            jobs: &jobs,
+            info: &info,
+        },
         config,
         query_delay,
     );
@@ -230,14 +232,18 @@ async fn process_chapter(
                 prefetch.wait().await;
                 study::study_work(
                     client,
-                    course,
-                    job,
-                    &point.title,
-                    &info,
+                    study::WorkTarget {
+                        course,
+                        job,
+                        chapter: &point.title,
+                        info: &info,
+                    },
                     tiku,
-                    config.work_redo_enabled,
-                    config.work_max_retries,
-                    query_delay,
+                    study::WorkOptions {
+                        redo: config.work_redo_enabled,
+                        max_retries: config.work_max_retries,
+                        query_delay,
+                    },
                 )
                 .await?
             }
@@ -266,6 +272,13 @@ fn should_prefetch(config: &CommonConfig, tiku: &Tiku, jobs: &[Job]) -> bool {
         .any(|job| job.kind != JobType::Work)
 }
 
+struct PrefetchTarget<'a> {
+    course: &'a Course,
+    point: &'a Point,
+    jobs: &'a [Job],
+    info: &'a JobInfo,
+}
+
 /// 后台预取任务。章节检测开始前会等待它完成；章节提前失败时在 Drop 中取消。
 struct PrefetchTask(Option<tokio::task::JoinHandle<()>>);
 
@@ -273,22 +286,19 @@ impl PrefetchTask {
     fn start(
         client: &Arc<ChaoxingClient>,
         tiku: &Arc<Tiku>,
-        course: &Course,
-        point: &Point,
-        jobs: &[Job],
-        info: &JobInfo,
+        target: PrefetchTarget<'_>,
         config: &CommonConfig,
         query_delay: f64,
     ) -> Self {
-        if !should_prefetch(config, tiku, jobs) {
+        if !should_prefetch(config, tiku, target.jobs) {
             return Self(None);
         }
         let client = client.clone();
         let tiku = tiku.clone();
-        let course = course.clone();
-        let chapter = point.title.clone();
-        let info = info.clone();
-        let jobs = jobs.to_vec();
+        let course = target.course.clone();
+        let chapter = target.point.title.clone();
+        let info = target.info.clone();
+        let jobs = target.jobs.to_vec();
         Self(Some(tokio::spawn(study::prefetch_work(
             client,
             tiku,

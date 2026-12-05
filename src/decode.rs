@@ -576,10 +576,7 @@ mod tests {
         assert_eq!(points.points.len(), 2);
         assert!(points.has_locked);
         assert_eq!(points.points[0].id, "1001");
-        assert_eq!(
-            points.points[0].title,
-            "第一章              绪论".replace("              ", "              ")
-        );
+        assert_eq!(points.points[0].title, "第一章              绪论");
         assert!(points.points[0].has_finished);
         assert_eq!(points.points[0].job_count, "2");
         assert!(points.points[1].need_unlock);

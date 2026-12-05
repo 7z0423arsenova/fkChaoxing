@@ -1,6 +1,6 @@
 # 命令行使用教程
 
-命令行版只依赖 Rust，不需要安装 Go。
+本项目使用 Rust 编写，从源码编译仅依赖 Rust 1.85 或更新版本。
 
 ## 1. 编译
 
@@ -68,7 +68,7 @@ enabled = true
 ; delay = 5
 ```
 
-ddddocr 完全在本机运行，不需要联网或 API Key。它只处理学习通的图片字符验证码；滑块、人脸等验证仍需在浏览器完成。如果日志提示无法启动 ddddocr，先确认 `python -m pip install ddddocr` 能成功导入，再用 `python` 指定正确的解释器。桌面版配置向导的“学习设置”里也有同名开关。
+ddddocr 完全在本机运行，不需要联网或 API Key。它只处理学习通的图片字符验证码；滑块、人脸等验证仍需在浏览器完成。如果日志提示无法启动 ddddocr，先确认 `python -m pip install ddddocr` 能成功导入，再用 `python` 指定正确的解释器。
 
 ## 3. 第一次运行
 
@@ -120,6 +120,7 @@ ddddocr 完全在本机运行，不需要联网或 API Key。它只处理学习�
 ./target/release/fkChaoxing study --help
 ./target/release/fkChaoxing courses --help
 ./target/release/fkChaoxing ask --help
+./target/release/fkChaoxing homework --help
 ./target/release/fkChaoxing replay --help
 ```
 
@@ -175,7 +176,125 @@ HAR 里包含 Cookie 和课程参数；仓库已默认忽略 `*.har`，不要提
 - 服务器可能检查真实时间间隔。间隔太短被拒时，调大 `--delay-ms`，或直接用 `study` 正常播放。
 - 只重放自己的账号和课程，并遵守平台规则。
 
-## 6. 安全与合规
+## 6. 导出作业题目与提交
+
+`homework` 可以只读取课程“作业”栏目里的作业列表和题目，导出成 Markdown（可选 JSON），也可以用题库/大模型或手写答案生成作答，确认后再提交。默认**不会提交**，提交必须显式加 `--submit`。
+
+先查课程 ID：
+
+```sh
+./target/release/fkChaoxing courses -c config.ini
+```
+
+再导出指定课程（例如嵌入式）：
+
+```sh
+./target/release/fkChaoxing homework -c config.ini --course-ids 265855129
+```
+
+默认写到 `homework/课程名.md`。同时输出一份 JSON：
+
+```sh
+./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 --json
+```
+
+其他用法：
+
+```sh
+# 只导出某一份作业（作业 ID 可从网页 URL 或导出的 JSON 里看）
+./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 --work-id 57600508
+
+# 指定输出目录
+./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 -o my-homework
+```
+
+说明：
+
+- 未在命令行写 `--course-ids` 时，会读取 `config.ini` 里的 `course_list`。
+- 导出的题目保留页面实际显示的选项顺序（学习通会打乱选项），图片会写成 Markdown 图片链接。
+- 已保存的草稿/作答会以引用形式附在题目下面；未作答则为空。
+- 作业列表或详情页触发验证码/安全验证时，程序会按 `[captcha]` 配置尝试处理，失败则跳过该作业并继续。
+
+### 6.1 生成答案并预览
+
+用题库/大模型自动作答，但先不提交：
+
+```sh
+./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 --auto
+```
+
+程序会打印每道题的答案，并在 `homework/` 下生成 `<课程名>-answers.json`。文件里带题目文本方便对照，只需要修改 `answers` 里的值：
+
+```json
+{
+  "57600508": {
+    "title": "第四五六章 作业（大四选修）",
+    "answers": {
+      "405631708": "C",
+      "405631715": ["A", "B"],
+      "405631713": "对",
+      "405631545": ["32", "哈佛"],
+      "405631554": "内核、存储器、外设和总线"
+    },
+    "questions": {
+      "405631708": "1. 单选题 下图所示为一汇编调C的工程……"
+    }
+  }
+}
+```
+
+也支持把 `questionId` 直接放在作业对象下的旧格式，程序会自动识别。
+
+- 选择题填页面实际显示的字母（A/B/C/D）。
+- 多选题可以写 `"ABD"`、`"A,B,D"` 或数组。
+- 判断题可以写 `"对"/"错"`、`"true"/"false"` 或 `"A"/"B"`。
+- 填空题按空顺序写成数组；简答题写字符串。
+
+改完后用 `--answers` 重新预览：
+
+```sh
+./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 \
+  --work-id 57600508 --answers homework/嵌入式系统原理与应用2026-2027-1-answers.json
+```
+
+### 6.2 先 dry-run 检查表单
+
+```sh
+./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 \
+  --work-id 57600508 --answers homework/嵌入式系统原理与应用2026-2027-1-answers.json --dry-run
+```
+
+`--dry-run` 会构建提交表单、检查每道题是否都有答案，但不会发提交请求。
+
+### 6.3 提交
+
+```sh
+./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 \
+  --work-id 57600508 --answers homework/嵌入式系统原理与应用2026-2027-1-answers.json \
+  --submit
+```
+
+交互终端会逐份作业询问 `确认提交《...》？[y/N]`。非交互环境（脚本、CI）必须加 `--yes`：
+
+```sh
+./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 \
+  --work-id 57600508 --answers homework/embedded-answers.json --submit --yes
+```
+
+也可以把 `--auto` 和 `--submit` 一起用，让程序自动作答并提交：
+
+```sh
+./target/release/fkChaoxing homework -c config.ini --course-ids 265855129 --auto --submit
+```
+
+注意：
+
+- 自动提交会消耗作业作答次数；部分课程只允许作答一次。**建议先 `--auto` 导出答案，人工核对后再 `--submit`。**
+- 题库/大模型的答案不保证正确，提交前务必检查。
+- 提交前会请求 `/mooc-ans/work/validate`；如果服务器要求验证码，程序会停止并提示先在浏览器完成验证。
+- 目前自动提交支持单选、多选、判断、填空、简答；其他特殊题型（如代码题、连线题）会提示不支持，不会盲目提交。
+
+## 7. 安全与合规
 
 - `config.ini`、`cookies.txt`、`cache.json` 和 `fkChaoxing.log` 可能包含账号、会话或课程信息，不要提交到 Git，也不要发给他人。程序会把 Cookie 和日志权限收紧到仅当前用户可读。
 - 请只操作自己的账号，并遵守学校和学习通平台的规定。

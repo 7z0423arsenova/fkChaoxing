@@ -20,4 +20,4 @@ fkChaoxing 第三方来源说明
 - 许可证：GPL-3.0
 - 说明：字体字符与哈希值的映射数据，用于解析学习通的加密字体。
 
-本项目是独立的 Rust + MyGo 实现，不是 Samueli924/chaoxing 的官方分支。
+本项目是独立的 Rust 实现，不是 Samueli924/chaoxing 的官方分支。

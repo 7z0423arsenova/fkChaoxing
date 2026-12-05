@@ -17,36 +17,43 @@ use crate::tiku::{QueryContext, Tiku, matching};
 
 use super::VerificationRequired;
 
+#[derive(Clone, Copy)]
+pub struct WorkTarget<'a> {
+    pub course: &'a Course,
+    pub job: &'a Job,
+    pub chapter: &'a str,
+    pub info: &'a JobInfo,
+}
+
+#[derive(Clone, Copy)]
+pub struct WorkOptions {
+    pub redo: bool,
+    pub max_retries: u32,
+    pub query_delay: f64,
+}
+
 pub async fn study_work(
     client: &ChaoxingClient,
-    course: &Course,
-    job: &Job,
-    chapter: &str,
-    info: &JobInfo,
+    target: WorkTarget<'_>,
     tiku: &Tiku,
-    redo: bool,
-    max_retries: u32,
-    query_delay: f64,
+    options: WorkOptions,
 ) -> Result<()> {
     if tiku.is_disabled() {
         return Ok(());
     }
     let mut feedback = Vec::new();
-    let rounds = if redo {
-        max_retries.max(1).min(10) + 1
+    let rounds = if options.redo {
+        options.max_retries.clamp(1, 10) + 1
     } else {
         1
     };
     for round in 0..rounds {
         let submission = submit_work_round(
             client,
-            course,
-            job,
-            chapter,
-            info,
+            target,
             tiku,
             &feedback,
-            query_delay,
+            options.query_delay,
             round > 0,
         )
         .await?;
@@ -56,7 +63,7 @@ pub async fn study_work(
         if !submission.submitted {
             return Ok(());
         }
-        match check_work_result(client, course, job, info, &submission).await {
+        match check_work_result(client, target.course, target.job, target.info, &submission).await {
             Ok(Some(result)) => {
                 if result.score >= 99.95 || result.all_correct {
                     return Ok(());
@@ -219,15 +226,18 @@ async fn fetch_work_form(
 
 async fn submit_work_round(
     client: &ChaoxingClient,
-    course: &Course,
-    job: &Job,
-    chapter: &str,
-    info: &JobInfo,
+    target: WorkTarget<'_>,
     tiku: &Tiku,
     feedback: &[String],
     query_delay: f64,
     force_submit: bool,
 ) -> Result<Option<WorkSubmission>> {
+    let WorkTarget {
+        course,
+        job,
+        chapter,
+        info,
+    } = target;
     let work_id = job.jobid.strip_prefix("work-").unwrap_or(&job.jobid);
     let Some(mut form) = fetch_work_form(client, course, job, info).await? else {
         return Ok(None);
@@ -240,7 +250,6 @@ async fn submit_work_round(
                 course: Some(&course.title),
                 feedback,
                 delay: query_delay,
-                ..Default::default()
             },
         )
         .await;

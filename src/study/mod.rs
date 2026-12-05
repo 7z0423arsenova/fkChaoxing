@@ -17,7 +17,7 @@ mod count;
 mod work;
 pub use crate::error::VerificationRequired;
 pub use count::increase_learning_count;
-pub use work::{prefetch_work, study_work};
+pub use work::{WorkOptions, WorkTarget, prefetch_work, study_work};
 
 /// 视频到达结尾后，服务器仍返回未通过时的最大重报次数。
 /// 这里给一个足够长但有上限的次数，避免永久挂起。
@@ -27,6 +27,7 @@ const MEDIA_RECOVERY_DELAY_SECS: u64 = if cfg!(test) { 0 } else { 2 };
 /// 直播打点间隔。学习通播放器每 30 秒调用一次 saveTimePc，
 /// 服务器按真实观看时间累计，倍速不会缩短直播任务所需时长。
 const LIVE_HEARTBEAT_SECS: u64 = if cfg!(test) { 0 } else { 30 };
+const LIVE_HEARTBEAT_STEP_SECS: u64 = if cfg!(test) { 1 } else { 30 };
 
 #[derive(Debug)]
 pub struct MediaNotPassed;
@@ -79,7 +80,11 @@ async fn video_status(client: &ChaoxingClient, job: &Job, referer: &str) -> Resu
     );
     // waiting 发生在获取 dtoken 之前，与播放倍速无关；给状态接口短暂的恢复时间。
     const WAIT_DELAYS: [u64; 3] = [1, 2, 4];
-    for attempt in 0..=WAIT_DELAYS.len() {
+    for next_delay in WAIT_DELAYS
+        .into_iter()
+        .map(Some)
+        .chain(std::iter::once(None))
+    {
         client.wait_request().await;
         let request = client
             .http
@@ -112,12 +117,13 @@ async fn video_status(client: &ChaoxingClient, job: &Job, referer: &str) -> Resu
         let data: Value = serde_json::from_str(&body).context("解析视频状态失败")?;
         match data.get("status").and_then(Value::as_str) {
             Some("success") => return Ok(data),
-            Some("waiting") if attempt < WAIT_DELAYS.len() => {
-                let delay = WAIT_DELAYS[attempt];
+            Some("waiting") => {
+                let Some(delay) = next_delay else {
+                    bail!("媒体状态持续为 waiting（已查询 4 次）");
+                };
                 tracing::warn!("媒体状态为 waiting，{delay} 秒后重新查询");
                 tokio::time::sleep(Duration::from_secs(delay)).await;
             }
-            Some("waiting") => bail!("媒体状态持续为 waiting（已查询 4 次）"),
             _ => bail!(
                 "媒体状态异常: {}",
                 data.get("status").unwrap_or(&Value::Null)
@@ -127,17 +133,29 @@ async fn video_status(client: &ChaoxingClient, job: &Job, referer: &str) -> Resu
     unreachable!("媒体状态循环总会返回")
 }
 
+struct VideoLogParams<'a> {
+    dtoken: &'a str,
+    duration: i64,
+    playing_time: i64,
+    media_type: &'a str,
+    isdrag: &'a str,
+    referer: &'a str,
+}
+
 async fn video_log(
     client: &ChaoxingClient,
     course: &Course,
     job: &Job,
-    dtoken: &str,
-    duration: i64,
-    playing_time: i64,
-    media_type: &str,
-    isdrag: &str,
-    referer: &str,
+    params: VideoLogParams<'_>,
 ) -> Result<bool> {
+    let VideoLogParams {
+        dtoken,
+        duration,
+        playing_time,
+        media_type,
+        isdrag,
+        referer,
+    } = params;
     if job.otherinfo.contains("courseId") {
         bail!("视频任务 otherinfo 包含无效的 courseId");
     }
@@ -458,12 +476,14 @@ impl<'a> MediaSession<'a> {
                 self.client,
                 self.course,
                 &self.job,
-                &self.dtoken,
-                self.duration,
-                time,
-                self.media_type,
-                isdrag,
-                self.referer,
+                VideoLogParams {
+                    dtoken: &self.dtoken,
+                    duration: self.duration,
+                    playing_time: time,
+                    media_type: self.media_type,
+                    isdrag,
+                    referer: self.referer,
+                },
             )
             .await
             {
@@ -711,7 +731,7 @@ pub async fn study_live(
     }
 
     let interval = Duration::from_secs(LIVE_HEARTBEAT_SECS);
-    let max_rounds = (duration / LIVE_HEARTBEAT_SECS.max(1) + 120).max(1);
+    let max_rounds = (duration / LIVE_HEARTBEAT_STEP_SECS + 120).max(1);
     for round in 0..max_rounds {
         client.wait_request().await;
         let request = client
@@ -1206,12 +1226,14 @@ mod tests {
             &client,
             &course,
             &job,
-            "token",
-            60,
-            0,
-            "Video",
-            "3",
-            crate::http::VIDEO_REFERER,
+            super::VideoLogParams {
+                dtoken: "token",
+                duration: 60,
+                playing_time: 0,
+                media_type: "Video",
+                isdrag: "3",
+                referer: crate::http::VIDEO_REFERER,
+            },
         )
         .await
         .unwrap();

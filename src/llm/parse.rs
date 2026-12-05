@@ -180,7 +180,7 @@ pub fn finalize_answer(
                 match letters_of(item, options, single) {
                     Letters::Valid(found) => letters.extend(found),
                     Letters::Invalid => {}
-                    Letters::NotLetters => texts.push(item.trim().to_owned()),
+                    Letters::PlainText => texts.push(item.trim().to_owned()),
                 }
             }
             let mut answers: Vec<String> = options
@@ -229,7 +229,7 @@ enum Letters {
     /// 形如字母答案但不是有效选项（如三个选项时回答 "Z"），丢弃
     Invalid,
     /// 不是字母答案，按选项内容处理
-    NotLetters,
+    PlainText,
 }
 
 /// 判断答案项是否只由选项字母构成（如 "B"、"A、C"、"(D)"、"ACD"）。
@@ -237,10 +237,10 @@ fn letters_of(item: &str, options: &[ChoiceOption], single: bool) -> Letters {
     let item = item.trim();
     // 选项内容本身就是字母（如英语题选项 "a"、"ABC"）时按内容处理
     if options.iter().any(|o| o.text.eq_ignore_ascii_case(item)) {
-        return Letters::NotLetters;
+        return Letters::PlainText;
     }
     let Some(caps) = LETTERS_ONLY_RE.captures(item) else {
-        return Letters::NotLetters;
+        return Letters::PlainText;
     };
     let letters: Vec<char> = caps[1]
         .chars()
@@ -260,7 +260,7 @@ fn letters_of(item: &str, options: &[ChoiceOption], single: bool) -> Letters {
         Letters::Invalid
     } else {
         // 较长的纯字母串（如 "DNA"、"ATP"）更可能是选项内容
-        Letters::NotLetters
+        Letters::PlainText
     }
 }
 

@@ -11,7 +11,7 @@ use crate::models::QuestionType;
 #[command(
     name = "fkChaoxing",
     version,
-    about = "超星学习通 Rust 核心：课程任务、题库查询与桌面桥接",
+    about = "超星学习通 Rust 命令行工具：课程任务、作业导出与题库查询",
     after_help = "示例:\n  fkChaoxing courses -c config.ini\n  fkChaoxing study -c config.ini --course-ids 课程ID\n  fkChaoxing ask \"中国的首都是哪里？\" -c config.ini -o \"A. 上海\" -o \"B. 北京\"\n  fkChaoxing replay capture.har --media audio --dry-run"
 )]
 pub struct Cli {
@@ -99,15 +99,49 @@ pub enum Command {
     Ask(AskArgs),
     /// 登录并列出课程
     Courses(CoursesArgs),
+    /// 导出课程作业题目；可生成答案预览并在确认后提交（默认只读）
+    #[command(alias = "hw", alias = "works")]
+    Homework(HomeworkArgs),
     /// 从 HAR 抓包中按顺序重放学习通音频/视频进度报文
     Replay(ReplayArgs),
 }
 
 #[derive(Debug, Args)]
 pub struct CoursesArgs {
-    /// 以 JSON 格式输出，供桌面界面使用
+    /// 以 JSON 格式输出
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HomeworkArgs {
+    /// 要导出作业的课程 ID 列表，以 , 分隔；不填则读取配置文件里的 course_list
+    #[arg(long = "course-ids", value_name = "IDS")]
+    pub course_ids: Option<String>,
+    /// 只导出指定作业 ID（可选）
+    #[arg(long = "work-id", value_name = "ID")]
+    pub work_id: Option<String>,
+    /// 输出目录（默认 homework）
+    #[arg(short, long, value_name = "DIR", default_value = "homework")]
+    pub out: PathBuf,
+    /// 同时输出同名 JSON
+    #[arg(long)]
+    pub json: bool,
+    /// 从 JSON 文件读取答案（workId -> questionId -> 答案）
+    #[arg(long, value_name = "FILE")]
+    pub answers: Option<PathBuf>,
+    /// 用题库/大模型自动作答；不加 --submit 时只生成答案预览
+    #[arg(long)]
+    pub auto: bool,
+    /// 真正提交作业；默认只导出和预览
+    #[arg(long)]
+    pub submit: bool,
+    /// 只构建提交表单并检查，不发请求（建议提交前先跑一次）
+    #[arg(long)]
+    pub dry_run: bool,
+    /// 跳过交互确认（危险；建议先预览答案）
+    #[arg(long)]
+    pub yes: bool,
 }
 
 #[derive(Debug, Args)]

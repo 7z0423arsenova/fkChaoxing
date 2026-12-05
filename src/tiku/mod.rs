@@ -56,8 +56,10 @@ impl Default for TikuSettings {
 
 impl TikuSettings {
     pub fn from_section(section: &Section) -> Self {
-        let mut settings = Self::default();
-        settings.submit = section.get("submit").is_some_and(str_to_bool);
+        let mut settings = Self {
+            submit: section.get("submit").is_some_and(str_to_bool),
+            ..Self::default()
+        };
         if let Some(v) = section.get_f64("cover_rate") {
             if (0.0..=1.0).contains(&v) {
                 settings.cover_rate = v;
@@ -95,7 +97,7 @@ pub enum Provider {
     Go(go::TikuGo),
     Like(like::TikuLike),
     Adapter(adapter::TikuAdapter),
-    Llm(ai::LlmTiku),
+    Llm(Box<ai::LlmTiku>),
     Manual(manual::TikuManual),
 }
 
@@ -118,16 +120,16 @@ impl Provider {
             "TikuGo" => Self::Go(go::TikuGo::new(section)?),
             "TikuLike" => Self::Like(like::TikuLike::new(section).await?),
             "TikuAdapter" => Self::Adapter(adapter::TikuAdapter::new(section)?),
-            "AI" | "LLM" => Self::Llm(ai::LlmTiku::new(
+            "AI" | "LLM" => Self::Llm(Box::new(ai::LlmTiku::new(
                 "AI大模型答题",
                 crate::llm::LlmConfig::from_section(section)?,
                 http,
-            )?),
-            "SiliconFlow" => Self::Llm(ai::LlmTiku::new(
+            )?)),
+            "SiliconFlow" => Self::Llm(Box::new(ai::LlmTiku::new(
                 "硅基流动大模型",
                 crate::llm::LlmConfig::siliconflow_from_section(section)?,
                 http,
-            )?),
+            )?)),
             "TikuManual" => Self::Manual(manual::TikuManual::new(section)),
             other => bail!("未知题库: {other}"),
         })

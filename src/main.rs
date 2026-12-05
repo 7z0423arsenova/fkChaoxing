@@ -8,6 +8,7 @@ mod decode;
 mod error;
 mod font;
 mod fsutil;
+mod homework;
 mod http;
 mod llm;
 mod logging;
@@ -101,6 +102,56 @@ async fn run(cli: Cli) -> Result<()> {
                     );
                 }
             }
+        }
+        Command::Homework(args) => {
+            let http = Arc::new(http::Http::new("cookies.txt")?);
+            let client = ChaoxingClient::new(http.clone()).with_captcha(captcha);
+            login_client(&client, &config.common).await?;
+            let courses = client.courses().await?;
+            let ids = args
+                .course_ids
+                .as_deref()
+                .map(config::split_list)
+                .filter(|ids| !ids.is_empty())
+                .unwrap_or_else(|| config.common.course_list.clone());
+            if ids.is_empty() {
+                bail!(
+                    "请用 --course-ids 指定课程 ID；可先运行 `fkChaoxing courses -c config.ini` 查看"
+                );
+            }
+            let mut seen = std::collections::HashSet::new();
+            let selected: Vec<_> = courses
+                .into_iter()
+                .filter(|course| ids.contains(&course.course_id))
+                .filter(|course| seen.insert((course.course_id.clone(), course.clazz_id.clone())))
+                .collect();
+            if selected.is_empty() {
+                bail!("没有找到课程 ID：{}", ids.join(", "));
+            }
+            let tiku = if args.auto {
+                Some(Tiku::from_config(&config.tiku, &http).await?)
+            } else {
+                None
+            };
+            let query_delay = config.tiku.get_f64("delay").unwrap_or(0.0).max(0.0);
+            let exported = homework::run(
+                &client,
+                tiku.as_ref(),
+                &selected,
+                &homework::RunOptions {
+                    out: &args.out,
+                    only_work: args.work_id.as_deref(),
+                    as_json: args.json,
+                    answers: args.answers.as_deref(),
+                    auto: args.auto,
+                    submit: args.submit,
+                    dry_run: args.dry_run,
+                    yes: args.yes,
+                    query_delay,
+                },
+            )
+            .await?;
+            println!("共处理 {exported} 份作业，目录：{}", args.out.display());
         }
         Command::Study(_) => {
             let http = Arc::new(http::Http::new("cookies.txt")?);
