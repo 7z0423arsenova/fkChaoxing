@@ -17,10 +17,12 @@ use crate::models::{Course, Job, JobInfo, JobType, Point};
 use crate::study;
 use crate::tiku::Tiku;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum ChapterOutcome {
     Done,
     Closed,
+    /// 测验已保存草稿或跳过答题，其余任务已完成，不再盲目重试
+    NeedsManual(String),
 }
 
 pub async fn run(
@@ -53,9 +55,15 @@ pub async fn run(
     }))
     .buffer_unordered(config.jobs.max(1));
     let mut failed = 0;
+    let mut manual_pending = 0;
     while let Some((course, point, result)) = running.next().await {
         match result {
-            Ok(()) => info!("完成章节：{course} / {point}"),
+            Ok(ChapterOutcome::Done) => info!("完成章节：{course} / {point}"),
+            Ok(ChapterOutcome::Closed) => {}
+            Ok(ChapterOutcome::NeedsManual(reason)) => {
+                manual_pending += 1;
+                warn!("章节待人工处理：{course} / {point}: {reason}");
+            }
             Err(err) => {
                 failed += 1;
                 error!("章节失败：{course} / {point}: {err:#}");
@@ -66,6 +74,9 @@ pub async fn run(
                 }
             }
         }
+    }
+    if manual_pending > 0 {
+        warn!("有 {manual_pending} 个章节已保存测验草稿或跳过答题，请到网页端核对提交");
     }
     if failed > 0 {
         bail!("有 {failed} 个章节未完成，请查看日志");
@@ -100,15 +111,18 @@ async fn retry_chapter(
     point: &Point,
     config: &CommonConfig,
     query_delay: f64,
-) -> Result<()> {
+) -> Result<ChapterOutcome> {
     for attempt in 1..=5 {
         match process_chapter(client, tiku, course, point, config, query_delay).await {
             Ok(ChapterOutcome::Done) => {
-                return Ok(());
+                return Ok(ChapterOutcome::Done);
+            }
+            Ok(ChapterOutcome::NeedsManual(reason)) => {
+                return Ok(ChapterOutcome::NeedsManual(reason));
             }
             Ok(ChapterOutcome::Closed) if config.notopen_action == NotOpenAction::Continue => {
                 warn!("章节未开放，跳过：{} / {}", course.title, point.title);
-                return Ok(());
+                return Ok(ChapterOutcome::Closed);
             }
             Ok(ChapterOutcome::Closed)
                 if config.notopen_action == NotOpenAction::Ask && stdin_is_interactive() =>
@@ -120,7 +134,7 @@ async fn retry_chapter(
                 if CONSOLE.prompt(message).await.is_some_and(|answer| {
                     matches!(answer.trim().to_lowercase().as_str(), "y" | "yes" | "是")
                 }) {
-                    return Ok(());
+                    return Ok(ChapterOutcome::Closed);
                 }
             }
             Ok(ChapterOutcome::Closed) => warn!(
@@ -183,6 +197,8 @@ async fn process_chapter(
         config,
         query_delay,
     );
+    let mut manual_reasons: Vec<String> = Vec::new();
+    let mut skipped_work_by_config = false;
     for job in &jobs {
         if job.kind == JobType::Work && !config.work_enabled {
             info!(
@@ -191,6 +207,7 @@ async fn process_chapter(
                 point.title,
                 job.display_name()
             );
+            skipped_work_by_config = true;
             continue;
         }
         info!(
@@ -207,7 +224,7 @@ async fn process_chapter(
             JobType::Document => study::study_document(client, course, job).await?,
             JobType::Work => {
                 prefetch.wait().await;
-                study::study_work(
+                let outcome = study::study_work(
                     client,
                     study::WorkTarget {
                         course,
@@ -221,14 +238,29 @@ async fn process_chapter(
                         query_delay,
                     },
                 )
-                .await?
+                .await?;
+                if let Some(reason) = outcome.manual_reason() {
+                    manual_reasons.push(reason);
+                }
             }
             JobType::Read => study::study_read(client, course, job, &info).await?,
             JobType::Live => study::study_live(client, course, job, &info, config.speed).await?,
         }
     }
-    confirm_chapter_finished(client, course, point).await?;
-    Ok(ChapterOutcome::Done)
+    if !manual_reasons.is_empty() {
+        return Ok(ChapterOutcome::NeedsManual(manual_reasons.join("；")));
+    }
+    match confirm_chapter_finished(client, course, point).await {
+        Ok(()) => Ok(ChapterOutcome::Done),
+        Err(error)
+            if skipped_work_by_config && error.downcast_ref::<VerificationRequired>().is_none() =>
+        {
+            Ok(ChapterOutcome::NeedsManual(
+                "已关闭章节检测答题（work_enabled=false），请到网页端完成测验".to_owned(),
+            ))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// 只有章节检测前面还有别的任务时才值得预取，否则没有并行收益。
@@ -583,5 +615,61 @@ mod tests {
             .await
             .unwrap();
         assert!(!should_prefetch(&config, &manual, &media_then_work));
+    }
+
+    #[tokio::test]
+    async fn skipped_work_without_tiku_returns_needs_manual_without_retrying() {
+        let card = r#"<script>mArg = {"attachments":[
+            {"type":"workid","job":true,"jobid":"work-1","property":{"workid":"1","title":"测验"}}
+        ],"defaults":{"knowledgeid":"1001","cpi":"30","ktoken":"kt"}};</script>"#;
+        let server = MockServer::start(vec![
+            MockResponse {
+                status: 200,
+                body: card.into(),
+                headers: vec![],
+            },
+            MockResponse {
+                status: 200,
+                body: String::new(),
+                headers: vec![],
+            },
+        ])
+        .await;
+        let client = Arc::new(ChaoxingClient::new_with_endpoints(
+            Arc::new(Http::new("/nonexistent/cookies.txt").unwrap()),
+            Endpoints::all(&server.url),
+        ));
+        let tiku = Arc::new(Tiku::disabled());
+        let course = Course {
+            course_id: "10".into(),
+            clazz_id: "20".into(),
+            cpi: "30".into(),
+            ..Default::default()
+        };
+        let point = Point {
+            id: "1001".into(),
+            title: "第一章".into(),
+            ..Default::default()
+        };
+
+        let outcome = retry_chapter(
+            &client,
+            &tiku,
+            &course,
+            &point,
+            &CommonConfig::default(),
+            0.0,
+        )
+        .await
+        .unwrap();
+
+        match outcome {
+            ChapterOutcome::NeedsManual(reason) => {
+                assert!(reason.contains("未启用题库"), "{reason}")
+            }
+            other => panic!("expected NeedsManual, got {other:?}"),
+        }
+        // 只读取一次卡片页（num=0 和 num=1），不重复重试 5 次。
+        assert_eq!(server.requests().len(), 2);
     }
 }

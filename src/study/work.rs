@@ -31,14 +31,60 @@ pub struct WorkOptions {
     pub query_delay: f64,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum WorkOutcome {
+    /// 已提交测验，或教师尚未创建测验无需作答
+    Submitted,
+    /// 已保存草稿但未提交，需要人工核对提交
+    SavedDraft {
+        covered: usize,
+        total: usize,
+        submit_enabled: bool,
+        cover_rate: f64,
+    },
+    /// 未启用题库，已跳过测验
+    SkippedNoTiku,
+}
+
+impl WorkOutcome {
+    pub fn manual_reason(&self) -> Option<String> {
+        match self {
+            Self::Submitted => None,
+            Self::SkippedNoTiku => Some("未启用题库，已跳过章节检测，请到网页端完成".to_owned()),
+            Self::SavedDraft {
+                covered,
+                total,
+                submit_enabled,
+                cover_rate,
+            } => {
+                if !submit_enabled {
+                    Some(format!(
+                        "章节检测仅保存草稿（submit=false，命中 {covered}/{total} 题），请到网页端核对提交"
+                    ))
+                } else {
+                    let rate = if *total == 0 {
+                        0.0
+                    } else {
+                        (*covered as f64 / *total as f64) * 100.0
+                    };
+                    Some(format!(
+                        "章节检测覆盖率不足（命中 {covered}/{total}，{rate:.0}% < {:.0}%），已保存草稿，请到网页端核对提交",
+                        cover_rate * 100.0
+                    ))
+                }
+            }
+        }
+    }
+}
+
 pub async fn study_work(
     client: &ChaoxingClient,
     target: WorkTarget<'_>,
     tiku: &Tiku,
     options: WorkOptions,
-) -> Result<()> {
+) -> Result<WorkOutcome> {
     if tiku.is_disabled() {
-        return Ok(());
+        return Ok(WorkOutcome::SkippedNoTiku);
     }
     let mut feedback = Vec::new();
     let rounds = if options.redo {
@@ -57,15 +103,20 @@ pub async fn study_work(
         )
         .await?;
         let Some(submission) = submission else {
-            return Ok(());
+            return Ok(WorkOutcome::Submitted);
         };
         if !submission.submitted {
-            return Ok(());
+            return Ok(WorkOutcome::SavedDraft {
+                covered: submission.covered,
+                total: submission.total,
+                submit_enabled: tiku.settings.submit,
+                cover_rate: tiku.settings.cover_rate,
+            });
         }
         match check_work_result(client, target.course, target.job, target.info, &submission).await {
             Ok(Some(result)) => {
                 if result.score >= 99.95 || result.all_correct {
-                    return Ok(());
+                    return Ok(WorkOutcome::Submitted);
                 }
                 if result.unknown > 0 {
                     warn!(
@@ -75,7 +126,7 @@ pub async fn study_work(
                 }
                 if round + 1 >= rounds {
                     warn!("章节检测成绩 {} 分，保留本次作答；请人工核对", result.score);
-                    return Ok(());
+                    return Ok(WorkOutcome::Submitted);
                 }
                 feedback = result.feedback;
                 tokio::time::sleep(Duration::from_secs(2)).await;
@@ -84,7 +135,7 @@ pub async fn study_work(
                 warn!("无法读取章节检测成绩详情");
                 if round + 1 >= rounds {
                     warn!("保留本次作答；请人工核对");
-                    return Ok(());
+                    return Ok(WorkOutcome::Submitted);
                 }
                 feedback.clear();
                 tokio::time::sleep(Duration::from_secs(2)).await;
@@ -97,14 +148,14 @@ pub async fn study_work(
                 warn!("获取章节检测成绩失败: {error:#}");
                 if round + 1 >= rounds {
                     warn!("保留本次作答；请人工核对");
-                    return Ok(());
+                    return Ok(WorkOutcome::Submitted);
                 }
                 feedback.clear();
                 tokio::time::sleep(Duration::from_secs(2)).await;
             }
         }
     }
-    Ok(())
+    Ok(WorkOutcome::Submitted)
 }
 
 /// 在视频等任务进行时，提前查询后续章节检测答案并写入本地缓存。
@@ -268,6 +319,8 @@ async fn submit_work_round(
     populate_answers(&mut form, &resolved, submit);
     let submission = WorkSubmission {
         submitted: submit,
+        covered,
+        total: count,
         work_id: form
             .get("workId")
             .or_else(|| form.get("workRelationId"))
@@ -324,6 +377,8 @@ async fn submit_work_round(
 
 struct WorkSubmission {
     submitted: bool,
+    covered: usize,
+    total: usize,
     work_id: String,
     answer_id: String,
 }
@@ -692,5 +747,30 @@ mod tests {
         let result = parse_work_result_detail(detail, 50.0).unwrap();
         assert_eq!(result.unknown, 1);
         assert!(!result.all_correct);
+    }
+
+    #[test]
+    fn work_outcome_explains_saved_draft_reasons() {
+        assert_eq!(WorkOutcome::Submitted.manual_reason(), None);
+        let low_cover = WorkOutcome::SavedDraft {
+            covered: 2,
+            total: 3,
+            submit_enabled: true,
+            cover_rate: 0.8,
+        }
+        .manual_reason()
+        .unwrap();
+        assert!(low_cover.contains("覆盖率不足"), "{low_cover}");
+        assert!(low_cover.contains("2/3"), "{low_cover}");
+
+        let no_submit = WorkOutcome::SavedDraft {
+            covered: 3,
+            total: 3,
+            submit_enabled: false,
+            cover_rate: 0.8,
+        }
+        .manual_reason()
+        .unwrap();
+        assert!(no_submit.contains("submit=false"), "{no_submit}");
     }
 }
