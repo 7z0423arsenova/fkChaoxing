@@ -158,6 +158,56 @@ fn parse_multi_choice_letters(raw: &str, options: &[String]) -> Option<Vec<Strin
         .then_some(letters)
 }
 
+/// 无分隔符拼接的多选答案（如 "真假美丑" 匹配 "C 美丑" + "D 真假"）。
+/// 要求整串能严丝合缝拆分为 2 个及以上互不重复的选项内容，避免误匹配无关文本。
+fn match_concatenated_options(raw: &str, options: &[String]) -> Option<Vec<String>> {
+    let target = normalize_text(raw);
+    if target.is_empty() || options.len() > 16 {
+        return None;
+    }
+    let mut candidates: Vec<(String, String)> = options
+        .iter()
+        .filter_map(|o| {
+            let norm = normalize_text(&strip_option_prefix(o));
+            (!norm.is_empty()).then(|| (first_char(o), norm))
+        })
+        .collect();
+    if candidates.len() < 2 || candidates.iter().any(|(_, norm)| norm == &target) {
+        return None;
+    }
+    // 优先匹配更长的选项，避免短前缀抢先切分。
+    candidates.sort_by_key(|b| std::cmp::Reverse(b.1.len()));
+    let mut used = vec![false; candidates.len()];
+    let mut picked = Vec::new();
+    partition_options(&target, &candidates, &mut used, &mut picked).then_some(picked)
+}
+
+fn partition_options(
+    rest: &str,
+    candidates: &[(String, String)],
+    used: &mut [bool],
+    picked: &mut Vec<String>,
+) -> bool {
+    if rest.is_empty() {
+        return picked.len() >= 2;
+    }
+    for (i, (letter, norm)) in candidates.iter().enumerate() {
+        if used[i] {
+            continue;
+        }
+        if let Some(tail) = rest.strip_prefix(norm.as_str()) {
+            used[i] = true;
+            picked.push(letter.clone());
+            if partition_options(tail, candidates, used, picked) {
+                return true;
+            }
+            picked.pop();
+            used[i] = false;
+        }
+    }
+    false
+}
+
 /// 判断题答案转为布尔值；无法判断时随机选择。
 pub fn choose_judgement_value(answer: &str, settings: &TikuSettings) -> bool {
     match judge(answer, &settings.true_list, &settings.false_list) {
@@ -192,6 +242,8 @@ pub fn resolve_answer(question: &Question, res: &str, settings: &TikuSettings) -
             for (raw, cleaned) in res_list.iter().zip(clean_answer_items(&res_list)) {
                 if let Some(multi) = parse_multi_choice_letters(raw, &options) {
                     letters.extend(multi);
+                } else if let Some(concat) = match_concatenated_options(raw, &options) {
+                    letters.extend(concat);
                 } else if let Some(letter) = match_option(raw, &cleaned, &options) {
                     letters.push(letter);
                 }
@@ -342,6 +394,20 @@ mod tests {
         assert_eq!(resolve_answer(&question, "ACD", &s), "ACD");
         assert_eq!(resolve_answer(&question, "A,C", &s), "AC");
         assert_eq!(resolve_answer(&question, "乙方#乙方", &s), "B");
+
+        // 无分隔符拼接的多选答案（如 "真假美丑"）
+        let concat_q = q(
+            QuestionType::Multiple,
+            &["A 正义", "B 利益", "C 美丑", "D 真假"],
+        );
+        assert_eq!(resolve_answer(&concat_q, "真假美丑", &s), "CD");
+        assert_eq!(resolve_answer(&concat_q, "正义利益美丑", &s), "ABC");
+        // 有无法匹配的多余字符时不强行拆分
+        assert_eq!(resolve_answer(&concat_q, "真假和美丑", &s), "");
+
+        // 若答案本身恰好等于单个选项，优先匹配单选项而不误拆
+        let overlap_q = q(QuestionType::Multiple, &["A 人民", "B 人民民主", "C 民主"]);
+        assert_eq!(resolve_answer(&overlap_q, "人民民主", &s), "B");
     }
 
     #[test]
