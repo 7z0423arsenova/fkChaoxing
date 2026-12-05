@@ -1,6 +1,6 @@
 [package]
 name = "fkchaoxing"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.85"
 description = "超星学习通 Rust 命令行工具：课程任务、作业导出与题库查询"
