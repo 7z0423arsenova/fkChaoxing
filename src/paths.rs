@@ -119,9 +119,8 @@ mod tests {
     #[test]
     fn state_files_live_next_to_explicit_config() {
         let dir = env::temp_dir().join(format!(
-            "fkchaoxing-paths-{}-{}",
-            std::process::id(),
-            std::thread::current().name().unwrap_or("test")
+            "fkchaoxing-paths-{}-state-files",
+            std::process::id()
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let config = dir.join("config.ini");
