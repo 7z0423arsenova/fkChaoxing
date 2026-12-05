@@ -80,4 +80,26 @@ Set-Alias fk fkChaoxing
 
 需要自动识别学习通反爬图片验证码时，不需要额外安装：识别模型已经编进程序，也不会联网下载。在 `config.ini` 中设置 `[captcha] enabled = true` 即可。它只处理图片字符验证码，滑块、人脸等验证仍需在浏览器完成。
 
+## 卸载
+
+卸载前先退出正在运行的任务。不管是预编译安装还是 `cargo install --path .` 安装，都可以用安装脚本一键卸载（默认保留配置与运行数据）：
+
+Linux / macOS：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/7z0423arsenova/fkChaoxing/HEAD/scripts/install.sh -o /tmp/fk-install.sh
+sh /tmp/fk-install.sh --uninstall
+```
+
+Windows PowerShell：
+
+```powershell
+irm https://raw.githubusercontent.com/7z0423arsenova/fkChaoxing/HEAD/scripts/install.ps1 -OutFile $env:TEMP\fk-install.ps1
+powershell -ExecutionPolicy Bypass -File $env:TEMP\fk-install.ps1 -Uninstall
+```
+
+如果本地有仓库，可以直接执行 `sh scripts/install.sh --uninstall` 或 `powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Uninstall`。如需连同系统配置目录（`config.ini`、`cookies.txt`、`cache.json`、日志）一起清空，加上 `--purge`（Linux/macOS）或 `-Purge`（Windows）。
+
+手动卸载命令见 [README 的「清理与卸载」](../README.md#清理与卸载)。
+
 装好后回到[命令行教程](cli.md)继续。

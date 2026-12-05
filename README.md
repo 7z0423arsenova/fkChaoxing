@@ -51,21 +51,47 @@ enabled = true
 
 ## 清理与卸载
 
-清理前先退出程序，确认没有正在运行的学习任务。
+卸载前先退出程序，确认没有正在运行的学习任务。
 
-### 预编译安装
+### 一键卸载（同时支持预编译安装与 `cargo install`）
 
-- Linux / macOS（`scripts/install.sh`）：删除 `~/.local/bin/fkChaoxing` 与 `~/.local/bin/fk`（或你通过 `FKCHAOXING_INSTALL_DIR` 指定的目录）。
-- Windows（`scripts/install.ps1`）：删除 `%LOCALAPPDATA%\fkChaoxing\bin`（包含 `fkChaoxing.exe` 与 `fk.cmd`），并按需从用户 `PATH` 中移除该路径。
-- 通过 `cargo install --path .` 安装：运行 `cargo uninstall fkchaoxing`。
+Linux / macOS（若本地已有仓库，可直接运行 `sh scripts/install.sh --uninstall`）：
 
-### 配置与运行数据
+```sh
+curl -fsSL https://raw.githubusercontent.com/7z0423arsenova/fkChaoxing/HEAD/scripts/install.sh -o /tmp/fk-install.sh
+sh /tmp/fk-install.sh --uninstall
+```
 
-如果把配置放在系统标准目录，确认不再需要后可删除对应目录（内含 `config.ini`、`cookies.txt`、`cache.json`、`fkChaoxing.log*`，删除后不可恢复）：
+Windows PowerShell（若本地已有仓库，可直接运行 `powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Uninstall`）：
 
-- Linux：`~/.config/fkChaoxing`
-- macOS：`~/Library/Application Support/fkChaoxing`
-- Windows：`%APPDATA%\fkChaoxing`
+```powershell
+irm https://raw.githubusercontent.com/7z0423arsenova/fkChaoxing/HEAD/scripts/install.ps1 -OutFile $env:TEMP\fk-install.ps1
+powershell -ExecutionPolicy Bypass -File $env:TEMP\fk-install.ps1 -Uninstall
+```
+
+脚本会自动移除预编译二进制（含短命令 `fk` / `fk.cmd` 与 Windows 用户 PATH 记录）以及 `cargo install` 安装的 `fkchaoxing`，**默认保留配置和运行数据**。如需连同系统配置目录一起删除（不可恢复），在上面命令末尾加上 `--purge`（Linux/macOS）或 `-Purge`（Windows）。
+
+### 手动卸载
+
+Linux / macOS：
+
+```sh
+rm -f ~/.local/bin/fkChaoxing ~/.local/bin/fk
+cargo uninstall fkchaoxing 2>/dev/null || true
+# 如需删除系统配置与缓存目录（不可恢复）：
+rm -rf ~/.config/fkChaoxing ~/Library/Application\ Support/fkChaoxing
+```
+
+Windows PowerShell：
+
+```powershell
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\fkChaoxing\bin" -ErrorAction SilentlyContinue
+cargo uninstall fkchaoxing 2>$null
+# 如需删除系统配置与缓存目录（不可恢复）：
+Remove-Item -Recurse -Force "$env:APPDATA\fkChaoxing" -ErrorAction SilentlyContinue
+```
+
+如果之前手动在 `~/.bashrc`、`~/.zshrc` 或 PowerShell `$PROFILE` 里添加过 `alias fk=fkChaoxing`、`Set-Alias fk fkChaoxing` 或命令补全脚本，按需删掉对应行即可。
 
 ### 源码与当前目录运行数据
 
