@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Once};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow};
 use cookie_store::{CookieStore, RawCookie};
@@ -220,14 +220,14 @@ pub fn save_cookies(store: &CookieStoreMutex, path: &Path) -> Result<()> {
 /// 简单的请求限速器：保证相邻两次请求至少间隔 `interval`，可附加随机等待。
 pub struct RateLimiter {
     interval: Duration,
-    last: Mutex<Instant>,
+    last: Mutex<Option<tokio::time::Instant>>,
 }
 
 impl RateLimiter {
     pub fn new(interval_secs: f64) -> Self {
         Self {
             interval: Duration::from_secs_f64(interval_secs.max(0.0)),
-            last: Mutex::new(Instant::now()),
+            last: Mutex::new(None),
         }
     }
 
@@ -244,10 +244,13 @@ impl RateLimiter {
         };
         let wait = {
             let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-            let now = Instant::now();
-            let base = (*last + self.interval).saturating_duration_since(now);
+            let now = tokio::time::Instant::now();
+            let base = match *last {
+                Some(prev) => (prev + self.interval).saturating_duration_since(now),
+                None => Duration::ZERO,
+            };
             let wait = base + Duration::from_secs_f64(extra);
-            *last = now + wait;
+            *last = Some(now + wait);
             wait
         };
         if !wait.is_zero() {
@@ -257,7 +260,7 @@ impl RateLimiter {
 
     /// 以当前时刻作为上一次请求的时间（用于"请求结束后再开始计时"的场景）。
     pub fn mark_now(&self) {
-        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(tokio::time::Instant::now());
     }
 }
 
@@ -391,9 +394,18 @@ mod tests {
     async fn rate_limiter_spaces_calls() {
         let limiter = RateLimiter::new(2.0);
         let start = tokio::time::Instant::now();
+        // 首次调用不额外等待，后续每次调用间隔严格为 2 秒。
         limiter.wait().await;
+        assert_eq!(start.elapsed(), Duration::ZERO);
         limiter.wait().await;
-        assert!(start.elapsed() >= Duration::from_secs(2));
+        assert_eq!(start.elapsed(), Duration::from_secs(2));
+        limiter.wait().await;
+        assert_eq!(start.elapsed(), Duration::from_secs(4));
+        // mark_now 后再过 1 秒调用，只需补齐剩余 1 秒。
+        limiter.mark_now();
+        tokio::time::advance(Duration::from_secs(1)).await;
+        limiter.wait().await;
+        assert_eq!(start.elapsed(), Duration::from_secs(6));
     }
 
     #[test]

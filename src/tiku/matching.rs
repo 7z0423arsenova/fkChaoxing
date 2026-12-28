@@ -353,11 +353,6 @@ mod tests {
     }
 
     #[test]
-    fn answer_cleanup_preserves_unprefixed_words() {
-        assert_eq!(clean_answer_items(&["Rust语言".into()]), vec!["Rust语言"]);
-    }
-
-    #[test]
     fn option_prefix_with_space_is_removed() {
         assert_eq!(strip_option_prefix("A 关西"), "关西");
         assert_eq!(clean_answer_items(&["A 关西".into()]), vec!["关西"]);

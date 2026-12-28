@@ -666,7 +666,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prefetch_reads_questions_without_submitting() {
+    async fn prefetch_queries_tiku_and_caches_without_submitting() {
         let html = r#"<form id="form1">
           <input name="courseId" value="1">
           <div class="singleQuesId" data="100"><div class="TiMu" data="0">
@@ -674,23 +674,42 @@ mod tests {
             <ul><li aria-label="A. 上海选择"></li><li aria-label="B. 北京选择"></li></ul>
           </div></div>
         </form>"#;
-        let server = MockServer::start(vec![MockResponse {
+        let chaoxing = MockServer::start(vec![MockResponse {
             status: 200,
             body: html.into(),
             headers: vec![],
         }])
         .await;
+        let llm = MockServer::start(vec![MockResponse::json(
+            200,
+            serde_json::json!({"choices": [{"message": {"content": "{\"answer\":[\"B\"]}"}}]}),
+        )])
+        .await;
+        let cache = std::env::temp_dir().join(format!(
+            "fkchaoxing-work-prefetch-{}-cache.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&cache);
         let http = Arc::new(Http::new("/nonexistent/cookies.txt").unwrap());
         let client = Arc::new(ChaoxingClient::new_with_endpoints(
-            http,
-            Endpoints::all(&server.url),
+            http.clone(),
+            Endpoints::all(&chaoxing.url),
         ));
+        let ini = crate::config::Ini::parse(&format!(
+            "[tiku]\nprovider = AI\nendpoint = {}\nkey = k\nmodel = m\nmin_interval_seconds = 0\n",
+            llm.url
+        ));
+        let tiku = Arc::new(
+            Tiku::from_config_with_cache(ini.section("tiku").unwrap(), &http, &cache)
+                .await
+                .unwrap(),
+        );
         let mut job = Job::new(JobType::Work);
         job.jobid = "work-55".into();
         job.enc = "e1".into();
         prefetch_work(
             client,
-            Arc::new(Tiku::disabled()),
+            tiku,
             Course {
                 course_id: "10".into(),
                 clazz_id: "20".into(),
@@ -709,21 +728,52 @@ mod tests {
         )
         .await;
 
-        let requests = server.requests();
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].method, "GET");
-        assert!(requests[0].path.starts_with("/mooc-ans/api/work?"));
+        let cx_requests = chaoxing.requests();
+        assert_eq!(cx_requests.len(), 1);
+        assert_eq!(cx_requests[0].method, "GET");
+        assert!(cx_requests[0].path.starts_with("/mooc-ans/api/work?"));
+        assert_eq!(llm.requests().len(), 1);
+        let cached = std::fs::read_to_string(&cache).unwrap();
+        assert!(cached.contains("中国的首都是"), "{cached}");
+        assert!(cached.contains("北京"), "{cached}");
+        let _ = std::fs::remove_file(&cache);
     }
 
     #[test]
     fn record_feedback_detects_wrong_answer_and_normalizes_judgement() {
         let list = r#"<span class="viewNum">第1次</span><span class="viewScore">80分</span>"#;
         assert_eq!(parse_work_records(list), vec![(1, 80.0)]);
-        let detail = r#"<div class="TiMu singleQuesId" data="1">我的答案：</span><div class="fl answerCon">A</div>正确答案：</span><div class="fl answerCon">B</div><div class="TiMu singleQuesId" data="2">我的答案：</span><div class="fl answerCon">对</div>正确答案：</span><div class="fl answerCon">true</div>"#;
+        let detail = r#"
+        <div class="TiMu singleQuesId" data="1">
+            <div class="newZy_TItle"><span>1</span>中国的首都是哪里？</div>
+            <span>我的答案：</span><div class="fl answerCon">A</div>
+            <span>正确答案：</span><div class="fl answerCon">B</div>
+        </div>
+        <div class="TiMu singleQuesId" data="2">
+            <div class="newZy_TItle"><span>2</span>地球绕着太阳转。</div>
+            <span>我的答案：</span><div class="fl answerCon">对</div>
+            <span>正确答案：</span><div class="fl answerCon">true</div>
+        </div>
+        "#;
         let result = parse_work_result_detail(detail, 80.0).unwrap();
         assert!(!result.all_correct);
         assert_eq!(result.unknown, 0);
         assert_eq!(result.feedback.len(), 1);
+        assert!(
+            result.feedback[0].contains("中国的首都是哪里？"),
+            "{:?}",
+            result.feedback
+        );
+        assert!(
+            result.feedback[0].contains("你的上次答案：A"),
+            "{:?}",
+            result.feedback
+        );
+        assert!(
+            result.feedback[0].contains("正确答案：B"),
+            "{:?}",
+            result.feedback
+        );
     }
 
     #[test]

@@ -191,12 +191,7 @@ impl Tiku {
         }
     }
 
-    #[cfg(test)]
-    pub async fn from_config(section: &Section, http: &Arc<Http>) -> Result<Self> {
-        Self::from_config_with_cache(section, http, Path::new(cache::DEFAULT_CACHE_FILE)).await
-    }
-
-    /// 与 [`Self::from_config`] 相同，但可以指定答案缓存文件的位置。
+    /// 根据配置文件构建题库，并指定答案缓存文件的位置。
     pub async fn from_config_with_cache(
         section: &Section,
         http: &Arc<Http>,
@@ -414,6 +409,10 @@ mod tests {
     #[tokio::test]
     async fn invalid_or_missing_provider_disables_tiku() {
         let http = Arc::new(Http::new("/nonexistent/cookies.txt").unwrap());
+        let cache = std::env::temp_dir().join(format!(
+            "fkchaoxing-tiku-{}-invalid-cache.json",
+            std::process::id()
+        ));
         for text in [
             "[tiku]\n",
             "[tiku]\nprovider=\n",
@@ -421,7 +420,7 @@ mod tests {
             "[tiku]\nprovider=TikuGo,tikugo\n",
         ] {
             let ini = Ini::parse(text);
-            let tiku = Tiku::from_config(ini.section("tiku").unwrap(), &http)
+            let tiku = Tiku::from_config_with_cache(ini.section("tiku").unwrap(), &http, &cache)
                 .await
                 .unwrap();
             assert!(tiku.is_disabled(), "{text}");

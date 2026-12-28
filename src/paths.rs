@@ -76,23 +76,33 @@ pub fn resolve_config(explicit: Option<&Path>) -> Result<PathBuf> {
 
 /// 当前系统的标准配置目录。
 pub fn default_config_dir() -> PathBuf {
-    if cfg!(target_os = "windows") {
+    default_config_dir_from(
         env::var_os("APPDATA")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from),
+        env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from),
+        home_dir(),
+    )
+}
+
+fn default_config_dir_from(
+    appdata: Option<PathBuf>,
+    xdg_config_home: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> PathBuf {
+    if cfg!(target_os = "windows") {
+        appdata
             .unwrap_or_else(|| PathBuf::from("."))
             .join("fkChaoxing")
     } else if cfg!(target_os = "macos") {
-        home_dir()
-            .map(|home| home.join("Library/Application Support/fkChaoxing"))
-            .unwrap_or_else(|| PathBuf::from("."))
+        home.map(|h| h.join("Library/Application Support/fkChaoxing"))
+            .unwrap_or_else(|| PathBuf::from("./fkChaoxing"))
     } else {
-        env::var_os("XDG_CONFIG_HOME")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
+        xdg_config_home
             .unwrap_or_else(|| {
-                home_dir()
-                    .map(|home| home.join(".config"))
+                home.map(|h| h.join(".config"))
                     .unwrap_or_else(|| PathBuf::from("."))
             })
             .join("fkChaoxing")
@@ -130,8 +140,42 @@ mod tests {
     }
 
     #[test]
-    fn default_config_dir_is_absolute_or_dot() {
-        let dir = default_config_dir();
-        assert!(dir.is_absolute() || dir == Path::new("."));
+    fn default_config_dir_follows_platform_rules() {
+        if cfg!(target_os = "windows") {
+            assert_eq!(
+                default_config_dir_from(Some(PathBuf::from("C:/AppData")), None, None),
+                PathBuf::from("C:/AppData/fkChaoxing")
+            );
+            assert_eq!(
+                default_config_dir_from(None, None, None),
+                PathBuf::from("./fkChaoxing")
+            );
+        } else if cfg!(target_os = "macos") {
+            assert_eq!(
+                default_config_dir_from(None, None, Some(PathBuf::from("/Users/a"))),
+                PathBuf::from("/Users/a/Library/Application Support/fkChaoxing")
+            );
+        } else {
+            assert_eq!(
+                default_config_dir_from(
+                    None,
+                    Some(PathBuf::from("/custom/xdg")),
+                    Some(PathBuf::from("/home/a")),
+                ),
+                PathBuf::from("/custom/xdg/fkChaoxing")
+            );
+            assert_eq!(
+                default_config_dir_from(None, None, Some(PathBuf::from("/home/a"))),
+                PathBuf::from("/home/a/.config/fkChaoxing")
+            );
+            assert_eq!(
+                default_config_dir_from(None, None, None),
+                PathBuf::from("./fkChaoxing")
+            );
+        }
+        assert_eq!(
+            default_config_dir().file_name().and_then(|n| n.to_str()),
+            Some("fkChaoxing")
+        );
     }
 }

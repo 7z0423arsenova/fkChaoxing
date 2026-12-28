@@ -1391,7 +1391,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unconfirmed_end_of_video_does_not_try_audio_or_repeat_report() {
+    async fn unconfirmed_end_of_video_returns_not_passed_without_falling_back_to_audio() {
         let server = MockServer::start(vec![
             MockResponse::json(
                 200,
@@ -1419,10 +1419,14 @@ mod tests {
         let error = study_video(&client, &course, &job, 1.0, false)
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("未确认完成"), "{error:#}");
+        assert!(
+            error.downcast_ref::<super::MediaNotPassed>().is_some(),
+            "{error:#}"
+        );
         let requests = server.requests();
         assert_eq!(requests.len(), 2);
         assert!(requests[1].path.contains("isdrag=4"));
+        assert!(requests[1].path.contains("dtype=Video"));
     }
 
     #[tokio::test]

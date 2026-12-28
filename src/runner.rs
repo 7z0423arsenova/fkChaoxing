@@ -1,7 +1,5 @@
 //! 课程与章节任务的并发调度。
 
-#[cfg(test)]
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -83,18 +81,6 @@ pub async fn run(
     }
     info!("所有课程学习任务已完成");
     Ok(())
-}
-
-#[cfg(test)]
-fn filter_courses(courses: Vec<Course>, selected_ids: &[String]) -> Vec<Course> {
-    let mut seen = HashSet::new();
-    courses
-        .into_iter()
-        .filter(|course| {
-            (selected_ids.is_empty() || selected_ids.contains(&course.course_id))
-                && seen.insert((course.course_id.clone(), course.clazz_id.clone()))
-        })
-        .collect()
 }
 
 async fn retry_chapter(
@@ -377,24 +363,11 @@ mod tests {
     use crate::http::Http;
     use crate::testutil::{MockResponse, MockServer};
 
-    #[test]
-    fn filtering_preserves_multiple_classes_of_same_course_and_removes_duplicates() {
-        let course = |id: &str, class: &str| Course {
-            course_id: id.into(),
-            clazz_id: class.into(),
-            ..Default::default()
-        };
-        let result = filter_courses(
-            vec![
-                course("1", "10"),
-                course("1", "20"),
-                course("1", "10"),
-                course("2", "30"),
-            ],
-            &["1".into()],
-        );
-        assert_eq!(result.len(), 2);
-        assert_eq!(result[1].clazz_id, "20");
+    fn temp_cache_path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "fkchaoxing-runner-{}-{name}-cache.json",
+            std::process::id()
+        ))
     }
 
     #[tokio::test]
@@ -420,8 +393,9 @@ mod tests {
             Endpoints::all(&server.url),
         ));
         let ini = crate::config::Ini::parse("[tiku]\nprovider = TikuGo\n");
+        let cache = temp_cache_path("disable-work");
         let tiku = Arc::new(
-            Tiku::from_config(ini.section("tiku").unwrap(), &http)
+            Tiku::from_config_with_cache(ini.section("tiku").unwrap(), &http, &cache)
                 .await
                 .unwrap(),
         );
@@ -570,7 +544,8 @@ mod tests {
     async fn prefetch_only_starts_when_media_precedes_work() {
         let http = Arc::new(Http::new("/nonexistent/cookies.txt").unwrap());
         let ini = crate::config::Ini::parse("[tiku]\nprovider = TikuGo\n");
-        let tiku = Tiku::from_config(ini.section("tiku").unwrap(), &http)
+        let cache = temp_cache_path("prefetch");
+        let tiku = Tiku::from_config_with_cache(ini.section("tiku").unwrap(), &http, &cache)
             .await
             .unwrap();
         let config = CommonConfig {

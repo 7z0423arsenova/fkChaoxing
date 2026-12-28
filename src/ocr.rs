@@ -338,33 +338,6 @@ mod tests {
         assert_eq!(code, "a7b9");
     }
 
-    /// 手动跑一批图片并打印结果（开发时对比 ddddocr 用）：
-    /// `OCR_BATCH_DIR=/path cargo test ocr::tests::batch_manual -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn batch_manual() {
-        let Ok(dir) = std::env::var("OCR_BATCH_DIR") else {
-            return;
-        };
-        let engine = Engine::load().unwrap();
-        let mut names: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .filter_map(|entry| {
-                let path = entry.ok()?.path();
-                let name = path.file_name()?.to_str()?.to_owned();
-                name.starts_with("batch_").then_some((name, path))
-            })
-            .collect();
-        names.sort();
-        for (name, path) in names {
-            let bytes = std::fs::read(path).unwrap();
-            match engine.recognize(&bytes) {
-                Ok(code) => println!("{name}\t{code}"),
-                Err(error) => println!("{name}\tERROR {error:#}"),
-            }
-        }
-    }
-
     /// 一张用 PIL 生成的 `a7B9` 验证码，模型实际识别为 `a7b9`。
     const TEST_CAPTCHA_PNG: &str = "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";
 }

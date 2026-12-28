@@ -8,9 +8,6 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use tracing::{error, warn};
 
-#[cfg(test)]
-pub const DEFAULT_CACHE_FILE: &str = "cache.json";
-
 pub struct AnswerCache {
     path: PathBuf,
     data: Mutex<Map<String, Value>>,
