@@ -1,4 +1,4 @@
-//! 大模型答题题库（`provider=AI` / `SiliconFlow`）。
+//! 大模型答题题库（`provider=AI` / `DeepSeek`）。
 
 use std::sync::Arc;
 use std::time::Duration;

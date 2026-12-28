@@ -187,22 +187,6 @@ fn deepseek_provider_defaults_and_overrides() {
     assert!(LlmConfig::deepseek_from_section(&section("deepseek_model=deepseek-chat")).is_err());
 }
 
-#[test]
-fn siliconflow_keeps_original_defaults() {
-    let cfg =
-        LlmConfig::siliconflow_from_section(&section("siliconflow_key=sk\nllm_temperature=0.2"))
-            .unwrap();
-    assert_eq!(
-        cfg.endpoint,
-        "https://api.siliconflow.cn/v1/chat/completions"
-    );
-    assert_eq!(cfg.model, "deepseek-ai/DeepSeek-V3");
-    assert_eq!(cfg.temperature, Some(0.2));
-    assert_eq!(cfg.top_p, Some(0.7));
-    assert_eq!(cfg.max_tokens, Some(4096));
-    assert!(LlmConfig::siliconflow_from_section(&section("siliconflow_model=x")).is_err());
-}
-
 fn sample_request() -> ChatRequest {
     ChatRequest {
         system: "系统提示".into(),

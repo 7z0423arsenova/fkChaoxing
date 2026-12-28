@@ -179,8 +179,6 @@ pub struct CommonConfig {
     pub work_prefetch_enabled: bool,
     pub work_redo_enabled: bool,
     pub work_max_retries: u32,
-    pub add_learning_count: bool,
-    pub target_count: u32,
 }
 
 impl Default for CommonConfig {
@@ -199,8 +197,6 @@ impl Default for CommonConfig {
             work_prefetch_enabled: false,
             work_redo_enabled: false,
             work_max_retries: 3,
-            add_learning_count: false,
-            target_count: 100,
         }
     }
 }
@@ -245,12 +241,6 @@ impl CommonConfig {
         }
         if let Some(v) = section.get_u64("work_max_retries") {
             cfg.work_max_retries = v as u32;
-        }
-        if let Some(v) = section.get_bool("add_learning_count") {
-            cfg.add_learning_count = v;
-        }
-        if let Some(v) = section.get_u64("target_count") {
-            cfg.target_count = v as u32;
         }
         cfg
     }

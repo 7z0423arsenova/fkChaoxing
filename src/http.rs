@@ -348,21 +348,6 @@ pub fn verification_required(url: &str, body: &str) -> Option<anyhow::Error> {
     }
 }
 
-/// 读取响应体；若发现验证码页面则返回 `VerificationRequired`，避免把验证页当成空数据。
-#[allow(dead_code)]
-pub async fn checked_text(response: reqwest::Response) -> Result<String> {
-    let status = response.status();
-    let url = response.url().to_string();
-    let body = response.text().await.context("读取响应内容失败")?;
-    if let Some(error) = verification_required(&url, &body) {
-        return Err(error);
-    }
-    if !status.is_success() {
-        anyhow::bail!("HTTP {status}");
-    }
-    Ok(body)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -313,9 +313,7 @@ async fn submit_work_round(
         }
     }
     let submit = tiku.settings.submit
-        && (tiku.is_manual()
-            || covered as f64 / count as f64 >= tiku.settings.cover_rate
-            || force_submit);
+        && (covered as f64 / count as f64 >= tiku.settings.cover_rate || force_submit);
     populate_answers(&mut form, &resolved, submit);
     let submission = WorkSubmission {
         submitted: submit,

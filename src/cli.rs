@@ -11,8 +11,8 @@ use crate::models::QuestionType;
 #[command(
     name = "fkChaoxing",
     version,
-    about = "超星学习通 Rust 命令行工具：课程任务、作业导出与题库查询",
-    after_help = "示例:\n  fkChaoxing courses\n  fkChaoxing study\n  fkChaoxing homework --course-ids 课程ID\n  fkChaoxing exam \"进入考试页面的URL\" --json\n  fkChaoxing ask \"中国的首都是哪里？\" -o \"A. 上海\" -o \"B. 北京\"\n  fkChaoxing replay capture.har --media audio --dry-run"
+    about = "超星学习通 Rust 命令行工具：课程任务、作业/考试与题库答题",
+    after_help = "示例:\n  fkChaoxing courses\n  fkChaoxing study\n  fkChaoxing homework --course-ids 课程ID\n  fkChaoxing exam \"进入考试页面的URL\" --json\n  fkChaoxing ask \"中国的首都是哪里？\" -o \"A. 上海\" -o \"B. 北京\""
 )]
 pub struct Cli {
     /// 配置文件；默认依次查找 ./config.ini、可执行文件目录和系统配置目录
@@ -80,14 +80,6 @@ pub struct StudyOptions {
     /// 自动提交所需的最低题库覆盖率，范围 0～1（默认 0.8；覆盖配置文件）
     #[arg(long = "cover-rate", value_name = "RATE", value_parser = parse_cover_rate)]
     pub cover_rate: Option<f64>,
-
-    /// 刷完任务点后增加章节学习次数
-    #[arg(long = "add-learning-count")]
-    pub add_learning_count: bool,
-
-    /// 章节学习次数目标总次数（默认 100）
-    #[arg(long = "target-count")]
-    pub target_count: Option<u32>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -104,8 +96,6 @@ pub enum Command {
     /// 抓取正式考试试卷并逐题暂存答案（tempSave，永不交卷）
     #[command(alias = "kaoshi")]
     Exam(ExamArgs),
-    /// 从 HAR 抓包中按顺序重放学习通音频/视频进度报文
-    Replay(ReplayArgs),
     /// 生成 shell 补全脚本
     Completions {
         /// 目标 shell
@@ -232,81 +222,6 @@ pub struct ExamArgs {
     pub yes: bool,
 }
 
-#[derive(Debug, Args)]
-pub struct ReplayArgs {
-    /// 浏览器或代理导出的 HAR/JSON/JSONL 抓包文件
-    pub capture: PathBuf,
-
-    /// 只重放指定媒体类型
-    #[arg(long, value_enum, default_value_t = ReplayMedia::All)]
-    pub media: ReplayMedia,
-
-    /// 相邻报文之间的等待毫秒数（默认 2000）
-    #[arg(long, default_value_t = 2000, value_name = "MS")]
-    pub delay_ms: u64,
-
-    /// 只打印将要发送的报文，不发请求
-    #[arg(long)]
-    pub dry_run: bool,
-
-    /// 只重放指定 objectId
-    #[arg(long)]
-    pub object_id: Option<String>,
-
-    /// 只重放指定 jobid
-    #[arg(long)]
-    pub jobid: Option<String>,
-
-    /// 最多重放多少条
-    #[arg(long)]
-    pub limit: Option<usize>,
-
-    /// 收到 isPassed=true 后立即停止
-    #[arg(long, action = ArgAction::Set, default_value_t = true)]
-    pub stop_on_passed: bool,
-
-    /// 单条报文失败后继续发送后续报文
-    #[arg(long)]
-    pub continue_on_error: bool,
-
-    /// 保留抓包中的 _t 时间戳（默认刷新为当前时间）
-    #[arg(long)]
-    pub keep_captured_t: bool,
-
-    /// 优先使用抓包里的 Cookie，而不是 cookies.txt
-    #[arg(long)]
-    pub use_capture_cookies: bool,
-
-    /// 使用配置文件中的账号密码重新登录并刷新 cookies.txt
-    #[arg(long)]
-    pub login: bool,
-
-    /// cookies.txt 路径；默认使用配置文件同目录，找不到配置时为当前目录
-    #[arg(long, value_name = "FILE")]
-    pub cookies: Option<PathBuf>,
-
-    /// 重放结束后服务器仍未确认完成，也返回成功
-    #[arg(long)]
-    pub allow_incomplete: bool,
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-pub enum ReplayMedia {
-    All,
-    Audio,
-    Video,
-}
-
-impl From<ReplayMedia> for crate::replay::MediaKind {
-    fn from(value: ReplayMedia) -> Self {
-        match value {
-            ReplayMedia::All => Self::All,
-            ReplayMedia::Audio => Self::Audio,
-            ReplayMedia::Video => Self::Video,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum AskType {
     Single,
@@ -386,12 +301,6 @@ impl StudyOptions {
         }
         if let Some(v) = self.instant_complete {
             common.instant_complete = v;
-        }
-        if self.add_learning_count {
-            common.add_learning_count = true;
-        }
-        if let Some(v) = self.target_count {
-            common.target_count = v;
         }
     }
 

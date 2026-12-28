@@ -5,8 +5,6 @@ pub mod ai;
 pub mod cache;
 pub mod check;
 pub mod go;
-pub mod like;
-pub mod manual;
 pub mod matching;
 pub mod yanxi;
 
@@ -96,23 +94,18 @@ pub struct QueryContext<'a> {
 pub enum Provider {
     Yanxi(yanxi::TikuYanxi),
     Go(go::TikuGo),
-    Like(like::TikuLike),
     Adapter(adapter::TikuAdapter),
     Llm(Box<ai::LlmTiku>),
-    Manual(manual::TikuManual),
 }
 
 /// 配置中可用的题库名称，区分大小写。
 pub const PROVIDER_NAMES: &[&str] = &[
     "TikuYanxi",
     "TikuGo",
-    "TikuLike",
     "TikuAdapter",
     "AI",
     "LLM",
     "DeepSeek",
-    "SiliconFlow",
-    "TikuManual",
 ];
 
 impl Provider {
@@ -120,7 +113,6 @@ impl Provider {
         Ok(match name {
             "TikuYanxi" => Self::Yanxi(yanxi::TikuYanxi::new(section)?),
             "TikuGo" => Self::Go(go::TikuGo::new(section)?),
-            "TikuLike" => Self::Like(like::TikuLike::new(section).await?),
             "TikuAdapter" => Self::Adapter(adapter::TikuAdapter::new(section)?),
             "AI" | "LLM" => Self::Llm(Box::new(ai::LlmTiku::new(
                 "AI大模型答题",
@@ -132,12 +124,6 @@ impl Provider {
                 crate::llm::LlmConfig::deepseek_from_section(section)?,
                 http,
             )?)),
-            "SiliconFlow" => Self::Llm(Box::new(ai::LlmTiku::new(
-                "硅基流动大模型",
-                crate::llm::LlmConfig::siliconflow_from_section(section)?,
-                http,
-            )?)),
-            "TikuManual" => Self::Manual(manual::TikuManual::new(section)),
             other => bail!("未知题库: {other}"),
         })
     }
@@ -146,15 +132,9 @@ impl Provider {
         match self {
             Self::Yanxi(_) => "言溪题库".to_owned(),
             Self::Go(_) => "GO题（网课小工具题库）".to_owned(),
-            Self::Like(_) => "LIKE知识库".to_owned(),
             Self::Adapter(_) => "TikuAdapter题库".to_owned(),
             Self::Llm(llm) => llm.label(),
-            Self::Manual(_) => "手动输入题库".to_owned(),
         }
-    }
-
-    pub fn is_manual(&self) -> bool {
-        matches!(self, Self::Manual(_))
     }
 
     pub fn as_llm(&self) -> Option<&ai::LlmTiku> {
@@ -170,7 +150,6 @@ impl Provider {
         ctx: &QueryContext<'_>,
     ) -> Vec<Option<String>> {
         match self {
-            Self::Manual(manual) => manual.query_all(questions).await,
             Self::Llm(llm) => llm.query_all(questions, ctx).await,
             _ => {
                 let mut answers = Vec::with_capacity(questions.len());
@@ -181,9 +160,8 @@ impl Provider {
                     let result = match self {
                         Self::Yanxi(p) => p.query(q).await,
                         Self::Go(p) => p.query(q).await,
-                        Self::Like(p) => p.query(q).await,
                         Self::Adapter(p) => p.query(q).await,
-                        Self::Llm(_) | Self::Manual(_) => unreachable!(),
+                        Self::Llm(_) => unreachable!(),
                     };
                     answers.push(result.unwrap_or_else(|e| {
                         error!("{} 查询单个题目发生异常: {e:#}", self.name());
@@ -278,11 +256,6 @@ impl Tiku {
         self.providers.is_empty()
     }
 
-    /// 是否包含手动输入题库（手动作答时不受覆盖率限制）
-    pub fn is_manual(&self) -> bool {
-        self.providers.iter().any(Provider::is_manual)
-    }
-
     pub fn llm_providers(&self) -> impl Iterator<Item = &ai::LlmTiku> {
         self.providers.iter().filter_map(Provider::as_llm)
     }
@@ -312,12 +285,9 @@ impl Tiku {
         if self.is_disabled() {
             return results;
         }
-        let manual = self.is_manual();
         for q in questions.iter_mut() {
             let cleaned = clean_title(&q.title);
-            if !manual {
-                debug!("原始标题：{} -> 处理后标题：{cleaned}", q.title);
-            }
+            debug!("原始标题：{} -> 处理后标题：{cleaned}", q.title);
             q.title = cleaned;
         }
 
@@ -356,10 +326,7 @@ impl Tiku {
                     .map(|a| a.trim().to_owned())
                     .filter(|a| !a.is_empty());
                 match answer {
-                    Some(answer)
-                        if provider.is_manual()
-                            || check_question_answer(&answer, q, &self.settings) =>
-                    {
+                    Some(answer) if check_question_answer(&answer, q, &self.settings) => {
                         info!("从{name}获取答案：{} -> {answer}", q.title);
                         if let Some(cache) = &self.cache {
                             cache.add(&q.title, &answer);

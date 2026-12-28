@@ -82,13 +82,6 @@ pub async fn run(
         bail!("有 {failed} 个章节未完成，请查看日志");
     }
     info!("所有课程学习任务已完成");
-    if config.add_learning_count {
-        for course in &selected {
-            let points = client.course_points(course).await?;
-            study::increase_learning_count(&client, course, &points.points, config.target_count)
-                .await?;
-        }
-    }
     Ok(())
 }
 
@@ -265,11 +258,7 @@ async fn process_chapter(
 
 /// 只有章节检测前面还有别的任务时才值得预取，否则没有并行收益。
 fn should_prefetch(config: &CommonConfig, tiku: &Tiku, jobs: &[Job]) -> bool {
-    if !config.work_enabled
-        || !config.work_prefetch_enabled
-        || tiku.is_disabled()
-        || tiku.is_manual()
-    {
+    if !config.work_enabled || !config.work_prefetch_enabled || tiku.is_disabled() {
         return false;
     }
     let Some(first_work) = jobs.iter().position(|job| job.kind == JobType::Work) else {
@@ -430,7 +419,7 @@ mod tests {
             http.clone(),
             Endpoints::all(&server.url),
         ));
-        let ini = crate::config::Ini::parse("[tiku]\nprovider = TikuManual\n");
+        let ini = crate::config::Ini::parse("[tiku]\nprovider = TikuGo\n");
         let tiku = Arc::new(
             Tiku::from_config(ini.section("tiku").unwrap(), &http)
                 .await
@@ -609,12 +598,6 @@ mod tests {
             &Tiku::disabled(),
             &media_then_work
         ));
-
-        let ini = crate::config::Ini::parse("[tiku]\nprovider = TikuManual\n");
-        let manual = Tiku::from_config(ini.section("tiku").unwrap(), &http)
-            .await
-            .unwrap();
-        assert!(!should_prefetch(&config, &manual, &media_then_work));
     }
 
     #[tokio::test]

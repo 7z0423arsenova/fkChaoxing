@@ -199,15 +199,7 @@ fn parse_job_info(defaults: &Map<String, Value>) -> JobInfo {
         not_open: false,
         present: true,
         ktoken: s("ktoken"),
-        mt_enc: s("mtEnc"),
-        report_time_interval: defaults
-            .get("reportTimeInterval")
-            .and_then(Value::as_i64)
-            .unwrap_or(60),
-        defenc: s("defenc"),
-        cardid: s("cardid"),
         cpi: s("cpi"),
-        qnenc: s("qnenc"),
         knowledgeid: s("knowledgeid"),
     }
 }

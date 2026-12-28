@@ -168,7 +168,7 @@ pub fn stdin_is_interactive() -> bool {
 }
 
 /// 阻塞地显示提示并读取一行，去掉行尾换行符。只应在 [`Console::interact`] 中调用。
-pub fn read_line(message: &str) -> Option<String> {
+fn read_line(message: &str) -> Option<String> {
     let mut out = io::stdout().lock();
     let _ = out.write_all(message.as_bytes());
     let _ = out.flush();

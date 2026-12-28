@@ -33,9 +33,6 @@ pub struct Endpoints {
     pub passport: String,
     pub mooc2: String,
     pub mooc1: String,
-    /// 签到接口使用；CLI 暂未提供签到命令。
-    #[allow(dead_code)]
-    pub mobile: String,
     pub zhibo: String,
 }
 
@@ -45,7 +42,6 @@ impl Default for Endpoints {
             passport: "https://passport2.chaoxing.com".into(),
             mooc2: "https://mooc2-ans.chaoxing.com".into(),
             mooc1: "https://mooc1.chaoxing.com".into(),
-            mobile: "https://mobilelearn.chaoxing.com".into(),
             zhibo: "https://zhibo.chaoxing.com".into(),
         }
     }
@@ -58,7 +54,6 @@ impl Endpoints {
             passport: url.into(),
             mooc2: url.into(),
             mooc1: url.into(),
-            mobile: url.into(),
             zhibo: url.into(),
         }
     }

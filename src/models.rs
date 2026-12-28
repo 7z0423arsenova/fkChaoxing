@@ -105,18 +105,7 @@ pub struct JobInfo {
     /// 是否包含 defaults 数据
     pub present: bool,
     pub ktoken: String,
-    /// 卡片页原始参数，保留供后续协议扩展使用。
-    #[allow(dead_code)]
-    pub mt_enc: String,
-    #[allow(dead_code)]
-    pub report_time_interval: i64,
-    #[allow(dead_code)]
-    pub defenc: String,
-    #[allow(dead_code)]
-    pub cardid: String,
     pub cpi: String,
-    #[allow(dead_code)]
-    pub qnenc: String,
     pub knowledgeid: String,
 }
 

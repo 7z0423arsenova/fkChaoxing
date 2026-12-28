@@ -12,8 +12,6 @@ onnxruntime。
 - `charset.json`：ddddocr 的 `CHARSET_OLD` 字符集，共 8210 项，索引与模型输出
   对齐。
 - `LICENSE`：ddddocr 的 MIT 许可证。
-- `convert_model.py`：重新生成 `common_old.onnx` 和 `charset.json` 的脚本，只在
-  开发时需要 Python、onnx 和 numpy。
 
 ## 来源
 
@@ -24,15 +22,5 @@ onnxruntime。
 - 转换后 `common_old.onnx` 的 sha256：`379480989776139f2cc37635ea1b5f5fcffb87d9c14010e8ee90c2a3be6dc953`
 
 ddddocr 默认使用 `common_old.onnx` 和 `CHARSET_OLD`；1.6.1 的 `common.onnx`
-是另一个更大的 beta 模型，本目录没有使用。
-
-## 重新生成
-
-```sh
-python3 -m pip install onnx numpy
-python3 resource/ddddocr/convert_model.py ddddocr-1.6.1-py3-none-any.whl resource/ddddocr
-```
-
-脚本会从 wheel 中导出模型、字符集和许可证，打印转换后模型的 sha256。
-转换后的数值与 ONNX Runtime 的运行结果只有量化误差；`src/ocr.rs` 里的
+是另一个更大的 beta 模型，本目录没有使用。`src/ocr.rs` 里的
 `recognizes_embedded_captcha` 测试会用固定验证码检查模型仍能正确解码。

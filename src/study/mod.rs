@@ -13,10 +13,8 @@ use crate::error::MediaForbidden;
 use crate::http::{AUDIO_REFERER, VIDEO_REFERER, snippet, verification_required};
 use crate::models::{Course, Job, JobInfo, Point, json_str};
 
-mod count;
 mod work;
 pub use crate::error::VerificationRequired;
-pub use count::increase_learning_count;
 pub use work::{WorkOptions, WorkTarget, prefetch_work, study_work};
 
 /// 视频到达结尾后，服务器仍返回未通过时的最大重报次数。

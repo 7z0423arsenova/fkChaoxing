@@ -30,12 +30,6 @@ impl Paths {
         Ok(Self::under(state_dir, config))
     }
 
-    /// 不做配置查找，所有文件都放在当前目录；`replay` 等不依赖配置的命令使用。
-    pub fn current_dir() -> Self {
-        let dir = PathBuf::from(".");
-        Self::under(dir.clone(), dir.join("config.ini"))
-    }
-
     fn under(state_dir: PathBuf, config: PathBuf) -> Self {
         Self {
             cookies: state_dir.join("cookies.txt"),

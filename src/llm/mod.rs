@@ -284,27 +284,6 @@ impl LlmConfig {
         Ok(cfg)
     }
 
-    /// 读取 `provider=SiliconFlow` 的配置。
-    pub fn siliconflow_from_section(section: &Section) -> Result<Self> {
-        let api_key = section
-            .get("siliconflow_key")
-            .ok_or_else(|| anyhow!("未配置硅基流动 siliconflow_key"))?
-            .to_owned();
-        let base = section.get_or(
-            "siliconflow_endpoint",
-            "https://api.siliconflow.cn/v1/chat/completions",
-        );
-        let model = section
-            .get_or("siliconflow_model", "deepseek-ai/DeepSeek-V3")
-            .to_owned();
-        let mut cfg = Self::base(ApiKind::OpenAi, base, api_key, model, section)?;
-        // 硅基流动的默认采样参数。
-        cfg.temperature = cfg.temperature.or(Some(0.7));
-        cfg.top_p = cfg.top_p.or(Some(0.7));
-        cfg.max_tokens = cfg.max_tokens.or(Some(4096));
-        Ok(cfg)
-    }
-
     fn base(
         api: ApiKind,
         base: &str,
