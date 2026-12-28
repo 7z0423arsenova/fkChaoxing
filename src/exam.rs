@@ -989,7 +989,17 @@ fn split_choice_items(raw: &str) -> Vec<String> {
     if trimmed.is_empty() {
         return Vec::new();
     }
-    let separators = [',', '，', '、', ';', '；', '/', '|', ' ', '\n', '\t'];
+    for &sep in crate::tiku::check::MULTI_SEPARATORS {
+        if trimmed.contains(sep) {
+            return trimmed
+                .split(sep)
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_owned)
+                .collect();
+        }
+    }
+    let separators = [',', '，', '、', ';', '；', '/', '|', '#', ' ', '\n', '\t'];
     if trimmed.chars().any(|ch| separators.contains(&ch)) {
         return trimmed
             .split(|ch: char| separators.contains(&ch))
@@ -1008,6 +1018,16 @@ fn split_blanks(raw: &str) -> Vec<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Vec::new();
+    }
+    for &sep in crate::tiku::check::MULTI_SEPARATORS {
+        if trimmed.contains(sep) {
+            return trimmed
+                .split(sep)
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_owned)
+                .collect();
+        }
     }
     for separator in ['|', '#', '；', ';', '\n'] {
         if trimmed.contains(separator) {
@@ -1601,6 +1621,8 @@ mod tests {
                 .iter()
                 .any(|(name, value)| name == "answers999" && value == "AB")
         );
+        // 第三方题库用 `===` 分隔选项文本时也能直接映射到底层值。
+        assert_eq!(choice_value(&page.question, "甲===丙", true).unwrap(), "AB");
     }
 
     #[test]

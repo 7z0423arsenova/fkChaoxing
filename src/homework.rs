@@ -805,7 +805,17 @@ fn split_choice_items(raw: &str) -> Vec<String> {
     if trimmed.is_empty() {
         return Vec::new();
     }
-    let separators = [',', '，', '、', ';', '；', '/', '|', ' ', '\n', '\t'];
+    for &sep in crate::tiku::check::MULTI_SEPARATORS {
+        if trimmed.contains(sep) {
+            return trimmed
+                .split(sep)
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_owned)
+                .collect();
+        }
+    }
+    let separators = [',', '，', '、', ';', '；', '/', '|', '#', ' ', '\n', '\t'];
     if trimmed.chars().any(|ch| separators.contains(&ch)) {
         return trimmed
             .split(|ch: char| separators.contains(&ch))
@@ -824,6 +834,16 @@ fn split_blanks(raw: &str) -> Vec<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Vec::new();
+    }
+    for &sep in crate::tiku::check::MULTI_SEPARATORS {
+        if trimmed.contains(sep) {
+            return trimmed
+                .split(sep)
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_owned)
+                .collect();
+        }
     }
     for separator in ['|', '#', '；', ';', '\n'] {
         if trimmed.contains(separator) {

@@ -18,8 +18,24 @@ pub const BUILTIN_FALSE: &[&str] = &[
     "不正确",
 ];
 
+/// 第三方题库常用的多字符答案分隔符（优先于逗号、空格等单字符切分，避免拆断选项内标点）。
+pub const MULTI_SEPARATORS: &[&str] = &["===", "###", "---", "&&&", "|||"];
+
 /// 按常见分隔符切分答案，返回第一个能切出结果的分隔方式；全为空时返回 `None`。
 pub fn cut(answer: &str) -> Option<Vec<String>> {
+    for &sep in MULTI_SEPARATORS {
+        if !answer.contains(sep) {
+            continue;
+        }
+        let sep_char = sep.chars().next().expect("non-empty separator");
+        let parts: Vec<String> = answer
+            .split(sep)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.chars().all(|ch| ch == sep_char))
+            .map(str::to_owned)
+            .collect();
+        return (!parts.is_empty()).then_some(parts);
+    }
     const SEPARATORS: &[char] = &[
         '\n', ',', '，', '|', '\r', '\t', '#', '*', '-', '_', '+', '@', '~', '/', '\\', '.', '&',
         ' ', '、',
@@ -52,6 +68,12 @@ pub fn cut(answer: &str) -> Option<Vec<String>> {
 pub fn check_single(answer: &str) -> bool {
     let text = answer.trim();
     if text.is_empty() {
+        return false;
+    }
+    if MULTI_SEPARATORS
+        .iter()
+        .any(|&sep| text.split(sep).filter(|p| !p.trim().is_empty()).count() > 1)
+    {
         return false;
     }
     const STRONG: &[char] = &['\n', '|', '#', '\t', '\r', '、'];
@@ -156,6 +178,15 @@ mod tests {
             cut("A. 北京\nB. 上海"),
             Some(vec!["A. 北京".into(), "B. 上海".into()])
         );
+        assert_eq!(cut("年长===优秀"), Some(vec!["年长".into(), "优秀".into()]));
+        // 多字符分隔符优先于选项内的逗号、空格等标点
+        assert_eq!(
+            cut("甲，含逗号===乙，含逗号"),
+            Some(vec!["甲，含逗号".into(), "乙，含逗号".into()])
+        );
+        // 单个等号（如公式）不应被当成多选分隔符
+        assert_eq!(cut("x=1"), Some(vec!["x=1".into()]));
+        assert_eq!(cut("==="), None);
         assert_eq!(cut("甲,乙，丙"), Some(vec!["甲".into(), "乙，丙".into()]));
         assert_eq!(cut("  单个  "), Some(vec!["单个".into()]));
         assert_eq!(cut("   "), None);
@@ -164,8 +195,10 @@ mod tests {
 
     #[test]
     fn single_allows_inner_commas() {
-        // "、" 视为多段答案的分隔符。
+        // "、" 与 "===" 视为多段答案的分隔符。
         assert!(!check_single("工人阶级领导的、以工农联盟为基础的"));
+        assert!(!check_single("年长===优秀"));
+        assert!(check_single("x=1"));
         assert!(check_single("中国，一个伟大的国家"));
         assert!(!check_single("A\nB"));
         assert!(!check_single("  "));

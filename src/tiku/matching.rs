@@ -394,6 +394,7 @@ mod tests {
         assert_eq!(resolve_answer(&question, "ACD", &s), "ACD");
         assert_eq!(resolve_answer(&question, "A,C", &s), "AC");
         assert_eq!(resolve_answer(&question, "乙方#乙方", &s), "B");
+        assert_eq!(resolve_answer(&question, "甲方===丙方", &s), "AC");
 
         // 无分隔符拼接的多选答案（如 "真假美丑"）
         let concat_q = q(
