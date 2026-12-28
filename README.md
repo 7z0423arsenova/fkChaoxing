@@ -1,13 +1,13 @@
 # :computer: fkChaoxing · 超星学习通任务工具
 
-> 超星学习通 Rust 命令行工具，支持课程登录、章节任务、作业导出与提交及题库答题。首次使用建议从[命令行教程](docs/cli.md)开始。
+> 超星学习通 Rust 命令行工具，支持课程登录、章节任务、作业/考试导出与提交及多协议大模型答题。首次使用请先看[**新手直接上手**](docs/cli.md#第一部分新手直接上手)，查参数看[**命令与配置文档**](docs/cli.md#第二部分命令与配置文档)。
 
 Linux、macOS 和 Windows 的构建与测试由 [CI](.github/workflows/main.yml) 分别检查。不想装 Rust 的话，可以直接用 [Releases](https://github.com/7z0423arsenova/fkChaoxing/releases) 里的预编译包，或运行 `scripts/install.sh` / `scripts/install.ps1`（见[安装教程](docs/install.md)）。
 
 ## 功能
 
 - 课程登录、章节任务：视频、音频、文档、阅读、直播和章节检测答题。
-- 题库答题：支持多个题库按顺序回退，也可以接入兼容 OpenAI 接口的大模型或本机 Ollama。
+- 题库答题：支持多题库按顺序回退，内置 OpenAI / OpenAI Responses / Anthropic / Gemini 四种原生大模型协议，提供 DeepSeek、智谱、硅基流动、Ollama 等预设。
 - 作业题目导出与提交：读取作业列表和题目，导出 Markdown/JSON；可用题库/大模型或手写答案生成作答，确认后提交（默认只预览，不提交）。
 - 正式考试抓取与暂存：读取考试试卷（逐题），导出 Markdown/JSON；可用题库/大模型或手写答案，逐题暂存（tempSave，永不交卷，等自然时间结束自动收卷）。
 - 可选内置 OCR：自动识别学习通反爬图片验证码，默认关闭；模型随二进制提供，无需安装 Python。
@@ -27,9 +27,7 @@ fkChaoxing courses
 fkChaoxing study
 ```
 
-不带子命令运行 `fkChaoxing` 会显示简单菜单；`study` / `homework` 没指定课程时会在终端里列出课程让你选。完整的编译、课程、单题查询、作业导出与提交命令见[命令行教程](docs/cli.md)。
-
-如果已经用浏览器真实播放过、想把抓到的进度报文按顺序补发，可以使用 `replay` 子命令，步骤见同一篇教程的「抓包重放音频/视频进度」。
+`study` / `homework` 没指定课程时会在终端里列出课程让你选。新手一步步配置请看[新手直接上手](docs/cli.md#第一部分新手直接上手)，完整的子命令与配置项速查见[命令与配置文档](docs/cli.md#第二部分命令与配置文档)。
 
 ## 配置
 
