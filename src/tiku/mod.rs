@@ -110,6 +110,7 @@ pub const PROVIDER_NAMES: &[&str] = &[
     "TikuAdapter",
     "AI",
     "LLM",
+    "DeepSeek",
     "SiliconFlow",
     "TikuManual",
 ];
@@ -124,6 +125,11 @@ impl Provider {
             "AI" | "LLM" => Self::Llm(Box::new(ai::LlmTiku::new(
                 "AI大模型答题",
                 crate::llm::LlmConfig::from_section(section)?,
+                http,
+            )?)),
+            "DeepSeek" => Self::Llm(Box::new(ai::LlmTiku::new(
+                "DeepSeek大模型",
+                crate::llm::LlmConfig::deepseek_from_section(section)?,
                 http,
             )?)),
             "SiliconFlow" => Self::Llm(Box::new(ai::LlmTiku::new(

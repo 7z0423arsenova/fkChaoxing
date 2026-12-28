@@ -126,9 +126,39 @@ submit = false
 cover_rate = 0.8
 ```
 
-题库没命中时继续问大模型：
+DeepSeek 官方 API（推荐，可单独使用或与题库 / 本机 Ollama 回退组合）：
 
 ```ini
+[tiku]
+provider = TikuGo,DeepSeek
+deepseek_key = 你的 DeepSeek API Key
+; deepseek_model = deepseek-chat    ; 默认 deepseek-chat，也可改 deepseek-reasoner
+```
+
+如果同时想保留本机 Ollama 作为兜底，直接写 `provider = TikuGo,DeepSeek,AI` 即可，两者配置互不冲突。
+
+通用 `AI` 题库支持四种原生协议（`llm_api`）：`openai`、`openai-responses`、`anthropic`、`gemini`，并内置了 `deepseek`（别名 `deepseek-ai`）、`openai`、`openai-responses`、`anthropic`、`gemini`（原生 `generateContent`）、`gemini-openai`、`siliconflow`、`moonshot`/`kimi`、`zhipu`/`glm`、`qwen`、`doubao`、`openrouter`、`ollama`、`lmstudio` 等预设：
+
+```ini
+; Google Gemini 原生协议
+[tiku]
+provider = TikuGo,AI
+llm_preset = gemini
+key = 你的 Gemini API Key
+model = gemini-2.5-flash
+```
+
+```ini
+; OpenAI Responses API
+[tiku]
+provider = TikuGo,AI
+llm_preset = openai-responses
+key = 你的 OpenAI API Key
+model = gpt-5
+```
+
+```ini
+; 自定义中转 / OpenAI 兼容接口
 [tiku]
 provider = TikuGo,AI
 endpoint = https://example.com/v1
@@ -458,7 +488,7 @@ fkChaoxing exam "URL" --answers exam/xxx-answers.json --save
 | | `work_enabled` | `true` | 是否做章节检测 |
 | | `instant_complete` | `true` | 先尝试直接上报到结尾 |
 | | `work_prefetch_enabled` | `false` | 提前查后续答案 |
-| `[tiku]` | `provider` | 空 | `TikuGo`、`AI`、`TikuAdapter`、`TikuYanxi` 或组合 |
+| `[tiku]` | `provider` | 空 | `TikuGo`、`DeepSeek`、`AI`、`TikuAdapter`、`TikuYanxi` 或组合 |
 | | `submit` | `false` | 是否自动提交章节检测 |
 | | `cover_rate` | `0.8` | 自动提交所需覆盖率 |
 | | `delay` | `0` | 题目间等待秒数 |

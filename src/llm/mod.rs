@@ -1,12 +1,14 @@
 //! 大模型接入。
 //!
-//! 支持两种接口协议：
+//! 支持四种接口协议：
 //! - `openai`：OpenAI Chat Completions 兼容接口（OpenAI、DeepSeek、硅基流动、Kimi、智谱 GLM、
-//!   通义千问、豆包、Gemini 兼容端点、OpenRouter、Ollama、vLLM 等绝大多数服务）；
-//! - `anthropic`：Claude Messages 原生接口。
+//!   通义千问、豆包、OpenRouter、Ollama、vLLM 等绝大多数服务）；
+//! - `openai-responses`：OpenAI Responses 原生接口（`/v1/responses`）；
+//! - `anthropic`：Claude Messages 原生接口（`/v1/messages`）；
+//! - `gemini`：Google Gemini 原生接口（`/v1beta/models/{model}:generateContent`）。
 //!
 //! 提供服务商预设、请求限速与并发控制、超时/429/5xx 自动重试、图片（多模态）输入，
-//! 以及对推理模型输出（`<think>`、`reasoning_content`）的兼容处理。
+//! 以及对推理模型输出（`<think>`、`reasoning_content`、`thought`）的兼容处理。
 
 pub mod parse;
 pub mod prompt;
@@ -32,14 +34,18 @@ const RETRY_BACKOFF_CAP: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApiKind {
     OpenAi,
+    OpenAiResponses,
     Anthropic,
+    Gemini,
 }
 
 impl ApiKind {
     fn parse(value: &str) -> Option<Self> {
         match value.trim().to_lowercase().as_str() {
             "openai" | "openai-compatible" | "chat" | "chat_completions" => Some(Self::OpenAi),
+            "openai-responses" | "responses" => Some(Self::OpenAiResponses),
             "anthropic" | "claude" | "messages" => Some(Self::Anthropic),
+            "gemini" | "google" | "gemini-native" | "generate_content" => Some(Self::Gemini),
             _ => None,
         }
     }
@@ -47,7 +53,9 @@ impl ApiKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::OpenAi => "openai",
+            Self::OpenAiResponses => "openai-responses",
             Self::Anthropic => "anthropic",
+            Self::Gemini => "gemini",
         }
     }
 }
@@ -74,6 +82,14 @@ pub const PRESETS: &[Preset] = &[
         requires_key: true,
     },
     Preset {
+        name: "openai-responses",
+        aliases: &["responses"],
+        label: "OpenAI (Responses API)",
+        api: ApiKind::OpenAiResponses,
+        endpoint: "https://api.openai.com/v1",
+        requires_key: true,
+    },
+    Preset {
         name: "anthropic",
         aliases: &["claude"],
         label: "Anthropic Claude",
@@ -83,7 +99,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "deepseek",
-        aliases: &[],
+        aliases: &["deepseek-ai"],
         label: "DeepSeek",
         api: ApiKind::OpenAi,
         endpoint: "https://api.deepseek.com/v1",
@@ -131,8 +147,16 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "gemini",
-        aliases: &["google"],
+        aliases: &["google", "gemini-native"],
         label: "Google Gemini",
+        api: ApiKind::Gemini,
+        endpoint: "https://generativelanguage.googleapis.com/v1beta",
+        requires_key: true,
+    },
+    Preset {
+        name: "gemini-openai",
+        aliases: &[],
+        label: "Google Gemini (OpenAI 兼容)",
         api: ApiKind::OpenAi,
         endpoint: "https://generativelanguage.googleapis.com/v1beta/openai",
         requires_key: true,
@@ -211,8 +235,9 @@ impl LlmConfig {
             tracing::debug!("使用大模型服务商预设: {}", preset.label);
         }
         let api = match section.get("llm_api") {
-            Some(raw) => ApiKind::parse(raw)
-                .ok_or_else(|| anyhow!("llm_api={raw} 无效，可选 openai / anthropic"))?,
+            Some(raw) => ApiKind::parse(raw).ok_or_else(|| {
+                anyhow!("llm_api={raw} 无效，可选 openai / openai-responses / anthropic / gemini")
+            })?,
             None => preset.map_or(ApiKind::OpenAi, |p| p.api),
         };
         let base = section
@@ -229,6 +254,31 @@ impl LlmConfig {
         if api_key.is_empty() && preset.is_none_or(|p| p.requires_key) && !is_local_endpoint(base) {
             warn!("未配置大模型 API Key（key），请求可能会被服务商拒绝");
         }
+        let mut cfg = Self::base(api, base, api_key, model, section)?;
+        cfg.proxy = section.get("http_proxy").map(str::to_owned);
+        Ok(cfg)
+    }
+
+    /// 读取 `provider=DeepSeek` 的配置（可与 `AI` 并存，用于多模型回退）。
+    pub fn deepseek_from_section(section: &Section) -> Result<Self> {
+        let api_key = section
+            .get("deepseek_key")
+            .ok_or_else(|| anyhow!("未配置 DeepSeek API Key（deepseek_key）"))?
+            .to_owned();
+        let api = match section.get("deepseek_api") {
+            Some(raw) => ApiKind::parse(raw).ok_or_else(|| {
+                anyhow!(
+                    "deepseek_api={raw} 无效，可选 openai / openai-responses / anthropic / gemini"
+                )
+            })?,
+            None => ApiKind::OpenAi,
+        };
+        let default_endpoint = match api {
+            ApiKind::Anthropic => "https://api.deepseek.com/anthropic",
+            _ => "https://api.deepseek.com/v1",
+        };
+        let base = section.get_or("deepseek_endpoint", default_endpoint);
+        let model = section.get_or("deepseek_model", "deepseek-chat").to_owned();
         let mut cfg = Self::base(api, base, api_key, model, section)?;
         cfg.proxy = section.get("http_proxy").map(str::to_owned);
         Ok(cfg)
@@ -292,7 +342,7 @@ impl LlmConfig {
         };
         Ok(Self {
             api,
-            endpoint: resolve_endpoint(api, base),
+            endpoint: resolve_endpoint(api, base, &model),
             api_key,
             model,
             temperature: section.get_f64("llm_temperature"),
@@ -324,7 +374,7 @@ impl LlmConfig {
     pub fn new(api: ApiKind, base: &str, api_key: &str, model: &str) -> Self {
         Self {
             api,
-            endpoint: resolve_endpoint(api, base),
+            endpoint: resolve_endpoint(api, base, model),
             api_key: api_key.to_owned(),
             model: model.to_owned(),
             temperature: None,
@@ -352,14 +402,28 @@ impl LlmConfig {
 }
 
 /// 根据协议补全请求路径；已经是完整路径时保持不变。
-pub fn resolve_endpoint(api: ApiKind, base: &str) -> String {
+pub fn resolve_endpoint(api: ApiKind, base: &str, model: &str) -> String {
     let base = base.trim().trim_end_matches('/');
     match api {
         ApiKind::OpenAi if base.ends_with("/chat/completions") => base.to_owned(),
         ApiKind::OpenAi => format!("{base}/chat/completions"),
+        ApiKind::OpenAiResponses if base.ends_with("/responses") => base.to_owned(),
+        ApiKind::OpenAiResponses => format!("{base}/responses"),
         ApiKind::Anthropic if base.ends_with("/messages") => base.to_owned(),
         ApiKind::Anthropic if base.ends_with("/v1") => format!("{base}/messages"),
         ApiKind::Anthropic => format!("{base}/v1/messages"),
+        ApiKind::Gemini if base.contains(":generateContent") => base.to_owned(),
+        ApiKind::Gemini => {
+            let root = base.strip_suffix("/openai").unwrap_or(base);
+            let model_path = model.trim().strip_prefix("models/").unwrap_or(model.trim());
+            if root.ends_with("/models") {
+                format!("{root}/{model_path}:generateContent")
+            } else if root.ends_with("/v1beta") || root.ends_with("/v1") {
+                format!("{root}/models/{model_path}:generateContent")
+            } else {
+                format!("{root}/v1beta/models/{model_path}:generateContent")
+            }
+        }
     }
 }
 
@@ -559,6 +623,27 @@ impl LlmClient {
                 }
                 body
             }
+            ApiKind::OpenAiResponses => {
+                let input: Vec<Value> = request
+                    .messages
+                    .iter()
+                    .map(openai_responses_message)
+                    .collect();
+                let mut body = json!({
+                    "model": cfg.model,
+                    "input": input,
+                });
+                if !request.system.is_empty() {
+                    body["instructions"] = json!(request.system);
+                }
+                if let Some(v) = max_tokens {
+                    body["max_output_tokens"] = json!(v);
+                }
+                if cfg.json_mode {
+                    body["text"] = json!({"format": {"type": "json_object"}});
+                }
+                body
+            }
             ApiKind::Anthropic => {
                 let messages: Vec<Value> = request.messages.iter().map(anthropic_message).collect();
                 let mut body = json!({
@@ -571,15 +656,53 @@ impl LlmClient {
                 }
                 body
             }
+            ApiKind::Gemini => {
+                let contents: Vec<Value> = request.messages.iter().map(gemini_message).collect();
+                let mut body = json!({"contents": contents});
+                if !request.system.is_empty() {
+                    body["systemInstruction"] = json!({
+                        "parts": [{"text": request.system}]
+                    });
+                }
+                let mut generation_config = Map::new();
+                if let Some(t) = cfg.temperature {
+                    generation_config.insert("temperature".into(), json!(t));
+                }
+                if let Some(p) = cfg.top_p {
+                    generation_config.insert("topP".into(), json!(p));
+                }
+                if let Some(v) = max_tokens {
+                    generation_config.insert("maxOutputTokens".into(), json!(v));
+                }
+                if cfg.json_mode {
+                    generation_config.insert("responseMimeType".into(), json!("application/json"));
+                }
+                if !generation_config.is_empty() {
+                    body["generationConfig"] = Value::Object(generation_config);
+                }
+                body
+            }
         };
-        if let Some(t) = cfg.temperature {
-            body["temperature"] = json!(t);
-        }
-        if let Some(p) = cfg.top_p {
-            body["top_p"] = json!(p);
+        if cfg.api != ApiKind::Gemini {
+            if let Some(t) = cfg.temperature {
+                body["temperature"] = json!(t);
+            }
+            if let Some(p) = cfg.top_p {
+                body["top_p"] = json!(p);
+            }
         }
         if let Value::Object(map) = &mut body {
             for (k, v) in &cfg.extra_body {
+                if cfg.api == ApiKind::Gemini
+                    && k == "generationConfig"
+                    && let (Some(Value::Object(existing)), Value::Object(extra)) =
+                        (map.get_mut(k), v)
+                {
+                    for (gk, gv) in extra {
+                        existing.insert(gk.clone(), gv.clone());
+                    }
+                    continue;
+                }
                 map.insert(k.clone(), v.clone());
             }
         }
@@ -592,7 +715,9 @@ impl LlmClient {
         }
         match self.cfg.api {
             ApiKind::OpenAi => parse_openai(value),
+            ApiKind::OpenAiResponses => parse_openai_responses(value),
             ApiKind::Anthropic => parse_anthropic(value),
+            ApiKind::Gemini => parse_gemini(value),
         }
     }
 
@@ -603,7 +728,7 @@ impl LlmClient {
             messages: vec![Message::user_text("你好，请回答：1+1 等于几？只回答数字。")],
             max_tokens: match self.cfg.api {
                 ApiKind::Anthropic => Some(256),
-                ApiKind::OpenAi => None,
+                ApiKind::OpenAi | ApiKind::OpenAiResponses | ApiKind::Gemini => None,
             },
         };
         let resp = self.chat(&request).await?;
@@ -617,7 +742,7 @@ impl LlmClient {
 fn build_headers(cfg: &LlmConfig) -> Result<HeaderMap> {
     let mut headers = HeaderMap::new();
     match cfg.api {
-        ApiKind::OpenAi => {
+        ApiKind::OpenAi | ApiKind::OpenAiResponses => {
             if !cfg.api_key.is_empty() {
                 headers.insert(
                     reqwest::header::AUTHORIZATION,
@@ -637,6 +762,14 @@ fn build_headers(cfg: &LlmConfig) -> Result<HeaderMap> {
                 "anthropic-version",
                 HeaderValue::from_static(ANTHROPIC_VERSION),
             );
+        }
+        ApiKind::Gemini => {
+            if !cfg.api_key.is_empty() {
+                headers.insert(
+                    "x-goog-api-key",
+                    HeaderValue::from_str(&cfg.api_key).context("API Key 中包含非法字符")?,
+                );
+            }
         }
     }
     for (k, v) in &cfg.extra_headers {
@@ -667,6 +800,25 @@ fn openai_message(message: &Message) -> Value {
     json!({"role": message.role.as_str(), "content": content})
 }
 
+fn openai_responses_message(message: &Message) -> Value {
+    let content = match message.parts.as_slice() {
+        [Part::Text(text)] => json!(text),
+        parts => Value::Array(
+            parts
+                .iter()
+                .map(|part| match part {
+                    Part::Text(text) => json!({"type": "input_text", "text": text}),
+                    Part::Image { media_type, data } => json!({
+                        "type": "input_image",
+                        "image_url": format!("data:{media_type};base64,{data}")
+                    }),
+                })
+                .collect(),
+        ),
+    };
+    json!({"role": message.role.as_str(), "content": content})
+}
+
 fn anthropic_message(message: &Message) -> Value {
     let content: Vec<Value> = message
         .parts
@@ -680,6 +832,20 @@ fn anthropic_message(message: &Message) -> Value {
         })
         .collect();
     json!({"role": message.role.as_str(), "content": content})
+}
+
+fn gemini_message(message: &Message) -> Value {
+    let parts: Vec<Value> = message
+        .parts
+        .iter()
+        .map(|part| match part {
+            Part::Text(text) => json!({"text": text}),
+            Part::Image { media_type, data } => json!({
+                "inlineData": {"mimeType": media_type, "data": data}
+            }),
+        })
+        .collect();
+    json!({"role": message.role.as_str(), "parts": parts})
 }
 
 fn parse_openai(value: &Value) -> Result<ChatResponse> {
@@ -715,6 +881,122 @@ fn parse_openai(value: &Value) -> Result<ChatResponse> {
             .and_then(Value::as_u64),
         output_tokens: usage
             .and_then(|u| u.get("completion_tokens"))
+            .and_then(Value::as_u64),
+    })
+}
+
+fn parse_openai_responses(value: &Value) -> Result<ChatResponse> {
+    let mut text = String::new();
+    let mut reasoning = String::new();
+    let has_output = if let Some(items) = value.get("output").and_then(Value::as_array) {
+        for item in items {
+            match item.get("type").and_then(Value::as_str) {
+                Some("message") => {
+                    if let Some(parts) = item.get("content").and_then(Value::as_array) {
+                        for part in parts {
+                            if matches!(
+                                part.get("type").and_then(Value::as_str),
+                                Some("output_text" | "text")
+                            ) && let Some(s) = part.get("text").and_then(Value::as_str)
+                            {
+                                text.push_str(s);
+                            }
+                        }
+                    }
+                }
+                Some("reasoning") => {
+                    for key in ["summary", "content"] {
+                        if let Some(parts) = item.get(key).and_then(Value::as_array) {
+                            for part in parts {
+                                if let Some(s) = part.get("text").and_then(Value::as_str) {
+                                    reasoning.push_str(s);
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
+    } else {
+        false
+    };
+    if text.is_empty()
+        && let Some(output_text) = value.get("output_text").and_then(Value::as_str)
+    {
+        text.push_str(output_text);
+    } else if !has_output {
+        bail!(
+            "响应中没有 output 或 output_text: {}",
+            snippet(&value.to_string(), 300)
+        );
+    }
+    let finish_reason = value
+        .get("incomplete_details")
+        .and_then(|d| d.get("reason"))
+        .and_then(Value::as_str)
+        .or_else(|| value.get("status").and_then(Value::as_str))
+        .map(str::to_owned);
+    let usage = value.get("usage");
+    Ok(ChatResponse {
+        text,
+        reasoning,
+        finish_reason,
+        input_tokens: usage
+            .and_then(|u| u.get("input_tokens"))
+            .and_then(Value::as_u64),
+        output_tokens: usage
+            .and_then(|u| u.get("output_tokens"))
+            .and_then(Value::as_u64),
+    })
+}
+
+fn parse_gemini(value: &Value) -> Result<ChatResponse> {
+    let Some(candidate) = value.get("candidates").and_then(|c| c.get(0)) else {
+        if let Some(reason) = value
+            .get("promptFeedback")
+            .and_then(|f| f.get("blockReason"))
+            .and_then(Value::as_str)
+        {
+            bail!("Gemini 拒绝返回结果（blockReason={reason}）");
+        }
+        bail!(
+            "响应中没有 candidates: {}",
+            snippet(&value.to_string(), 300)
+        );
+    };
+    let mut text = String::new();
+    let mut reasoning = String::new();
+    if let Some(parts) = candidate
+        .get("content")
+        .and_then(|c| c.get("parts"))
+        .and_then(Value::as_array)
+    {
+        for part in parts {
+            let Some(s) = part.get("text").and_then(Value::as_str) else {
+                continue;
+            };
+            if part.get("thought").and_then(Value::as_bool) == Some(true) {
+                reasoning.push_str(s);
+            } else {
+                text.push_str(s);
+            }
+        }
+    }
+    let usage = value.get("usageMetadata");
+    Ok(ChatResponse {
+        text,
+        reasoning,
+        finish_reason: candidate
+            .get("finishReason")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        input_tokens: usage
+            .and_then(|u| u.get("promptTokenCount"))
+            .and_then(Value::as_u64),
+        output_tokens: usage
+            .and_then(|u| u.get("candidatesTokenCount"))
             .and_then(Value::as_u64),
     })
 }

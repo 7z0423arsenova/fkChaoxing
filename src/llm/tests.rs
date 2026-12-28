@@ -25,36 +25,84 @@ fn endpoints_are_resolved_per_protocol() {
         (
             ApiKind::OpenAi,
             "https://api.x.com/v1",
+            "gpt-x",
             "https://api.x.com/v1/chat/completions",
         ),
         (
             ApiKind::OpenAi,
             "https://api.x.com/v1/",
+            "gpt-x",
             "https://api.x.com/v1/chat/completions",
         ),
         (
             ApiKind::OpenAi,
             "https://api.siliconflow.cn/v1/chat/completions",
+            "m",
             "https://api.siliconflow.cn/v1/chat/completions",
+        ),
+        (
+            ApiKind::OpenAiResponses,
+            "https://api.openai.com/v1",
+            "gpt-5",
+            "https://api.openai.com/v1/responses",
+        ),
+        (
+            ApiKind::OpenAiResponses,
+            "https://proxy.example/v1/responses",
+            "gpt-5",
+            "https://proxy.example/v1/responses",
         ),
         (
             ApiKind::Anthropic,
             "https://api.anthropic.com",
+            "claude",
             "https://api.anthropic.com/v1/messages",
         ),
         (
             ApiKind::Anthropic,
+            "https://api.deepseek.com/anthropic",
+            "deepseek-chat",
+            "https://api.deepseek.com/anthropic/v1/messages",
+        ),
+        (
+            ApiKind::Anthropic,
             "https://relay.example/v1",
+            "claude",
             "https://relay.example/v1/messages",
         ),
         (
             ApiKind::Anthropic,
             "https://relay.example/v1/messages",
+            "claude",
             "https://relay.example/v1/messages",
         ),
+        (
+            ApiKind::Gemini,
+            "https://generativelanguage.googleapis.com/v1beta",
+            "gemini-2.5-flash",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        ),
+        (
+            ApiKind::Gemini,
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+            "models/gemini-2.5-pro",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent",
+        ),
+        (
+            ApiKind::Gemini,
+            "https://relay.example",
+            "gemini-2.5-flash",
+            "https://relay.example/v1beta/models/gemini-2.5-flash:generateContent",
+        ),
+        (
+            ApiKind::Gemini,
+            "https://relay.example/v1beta/models/custom:generateContent",
+            "ignored",
+            "https://relay.example/v1beta/models/custom:generateContent",
+        ),
     ];
-    for (api, base, expected) in cases {
-        assert_eq!(resolve_endpoint(api, base), expected);
+    for (api, base, model, expected) in cases {
+        assert_eq!(resolve_endpoint(api, base, model), expected);
     }
 }
 
@@ -68,6 +116,28 @@ fn presets_fill_endpoint_and_protocol() {
     assert_eq!(cfg.endpoint, "https://api.anthropic.com/v1/messages");
 
     let cfg = LlmConfig::from_section(&section(
+        "llm_preset=deepseek-ai\nkey=sk-ds\nmodel=deepseek-chat",
+    ))
+    .unwrap();
+    assert_eq!(cfg.api, ApiKind::OpenAi);
+    assert_eq!(cfg.endpoint, "https://api.deepseek.com/v1/chat/completions");
+
+    let cfg = LlmConfig::from_section(&section(
+        "llm_preset=gemini\nkey=AIza\nmodel=gemini-2.5-flash",
+    ))
+    .unwrap();
+    assert_eq!(cfg.api, ApiKind::Gemini);
+    assert_eq!(
+        cfg.endpoint,
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    );
+
+    let cfg = LlmConfig::from_section(&section("llm_preset=openai-responses\nkey=sk\nmodel=gpt-5"))
+        .unwrap();
+    assert_eq!(cfg.api, ApiKind::OpenAiResponses);
+    assert_eq!(cfg.endpoint, "https://api.openai.com/v1/responses");
+
+    let cfg = LlmConfig::from_section(&section(
         "llm_preset=Kimi\nendpoint=https://proxy.example/v1\nkey=k\nmodel=kimi-k2\nmin_interval_seconds=0.5\nllm_vision=true",
     ))
     .unwrap();
@@ -77,6 +147,8 @@ fn presets_fill_endpoint_and_protocol() {
     assert!(cfg.vision);
 
     assert!(find_preset("deepseek").is_some());
+    assert!(find_preset("deepseek-ai").is_some());
+    assert!(find_preset("gemini-openai").is_some());
     assert!(LlmConfig::from_section(&section("llm_preset=unknown\nmodel=x")).is_err());
     assert!(
         LlmConfig::from_section(&section("endpoint=https://x/v1\nkey=k")).is_err(),
@@ -90,6 +162,29 @@ fn presets_fill_endpoint_and_protocol() {
         LlmConfig::from_section(&section("endpoint=https://x\nmodel=m\nllm_extra_body=[1]"))
             .is_err()
     );
+}
+
+#[test]
+fn deepseek_provider_defaults_and_overrides() {
+    let cfg = LlmConfig::deepseek_from_section(&section("deepseek_key=sk-ds")).unwrap();
+    assert_eq!(cfg.api, ApiKind::OpenAi);
+    assert_eq!(cfg.endpoint, "https://api.deepseek.com/v1/chat/completions");
+    assert_eq!(cfg.model, "deepseek-chat");
+    assert_eq!(cfg.api_key, "sk-ds");
+
+    let cfg = LlmConfig::deepseek_from_section(&section(
+        "deepseek_key=sk-ds\ndeepseek_model=deepseek-reasoner\ndeepseek_api=anthropic\nhttp_proxy=http://127.0.0.1:7890",
+    ))
+    .unwrap();
+    assert_eq!(cfg.api, ApiKind::Anthropic);
+    assert_eq!(
+        cfg.endpoint,
+        "https://api.deepseek.com/anthropic/v1/messages"
+    );
+    assert_eq!(cfg.model, "deepseek-reasoner");
+    assert_eq!(cfg.proxy.as_deref(), Some("http://127.0.0.1:7890"));
+
+    assert!(LlmConfig::deepseek_from_section(&section("deepseek_model=deepseek-chat")).is_err());
 }
 
 #[test]
@@ -186,6 +281,78 @@ fn deepseek_v4_disables_thinking_by_default() {
 }
 
 #[test]
+fn openai_responses_body_format() {
+    let mut cfg = LlmConfig::new(
+        ApiKind::OpenAiResponses,
+        "https://api.openai.com/v1",
+        "sk",
+        "gpt-5",
+    );
+    cfg.temperature = Some(0.2);
+    cfg.max_tokens = Some(1024);
+    cfg.json_mode = true;
+    let client = LlmClient::new(cfg).unwrap();
+    let body = client.build_body(&sample_request());
+    assert_eq!(
+        body,
+        json!({
+            "model": "gpt-5",
+            "instructions": "系统提示",
+            "input": [{
+                "role": "user",
+                "content": [
+                    {"type": "input_text", "text": "题目"},
+                    {"type": "input_image", "image_url": "data:image/png;base64,AAAA"}
+                ]
+            }],
+            "max_output_tokens": 1024,
+            "text": {"format": {"type": "json_object"}},
+            "temperature": 0.2
+        })
+    );
+}
+
+#[test]
+fn gemini_body_format_and_extra_config_merge() {
+    let mut cfg = LlmConfig::new(
+        ApiKind::Gemini,
+        "https://generativelanguage.googleapis.com/v1beta",
+        "AIza",
+        "gemini-2.5-flash",
+    );
+    cfg.temperature = Some(0.1);
+    cfg.top_p = Some(0.8);
+    cfg.max_tokens = Some(1024);
+    cfg.json_mode = true;
+    cfg.extra_body.insert(
+        "generationConfig".into(),
+        json!({"thinkingConfig": {"thinkingBudget": 0}}),
+    );
+    let client = LlmClient::new(cfg).unwrap();
+    let body = client.build_body(&sample_request());
+    assert_eq!(
+        body,
+        json!({
+            "systemInstruction": {"parts": [{"text": "系统提示"}]},
+            "contents": [{
+                "role": "user",
+                "parts": [
+                    {"text": "题目"},
+                    {"inlineData": {"mimeType": "image/png", "data": "AAAA"}}
+                ]
+            }],
+            "generationConfig": {
+                "temperature": 0.1,
+                "topP": 0.8,
+                "maxOutputTokens": 1024,
+                "responseMimeType": "application/json",
+                "thinkingConfig": {"thinkingBudget": 0}
+            }
+        })
+    );
+}
+
+#[test]
 fn anthropic_body_format() {
     let client = LlmClient::new(LlmConfig::new(
         ApiKind::Anthropic,
@@ -237,6 +404,56 @@ fn responses_are_parsed() {
     assert_eq!(claude.text, "{\"answer\":[\"A\"]}");
     assert_eq!(claude.reasoning, "嗯");
     assert_eq!(claude.output_tokens, Some(4));
+
+    let responses = parse_openai_responses(&json!({
+        "status": "completed",
+        "output": [
+            {"type": "reasoning", "summary": [{"type": "summary_text", "text": "先分析"}]},
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "{\"answer\":[\"C\"]}"}]}
+        ],
+        "usage": {"input_tokens": 11, "output_tokens": 6}
+    }))
+    .unwrap();
+    assert_eq!(responses.text, "{\"answer\":[\"C\"]}");
+    assert_eq!(responses.reasoning, "先分析");
+    assert_eq!(responses.finish_reason.as_deref(), Some("completed"));
+    assert_eq!(
+        (responses.input_tokens, responses.output_tokens),
+        (Some(11), Some(6))
+    );
+
+    let responses_shortcut = parse_openai_responses(&json!({
+        "status": "completed",
+        "output_text": "{\"answer\":[\"D\"]}"
+    }))
+    .unwrap();
+    assert_eq!(responses_shortcut.text, "{\"answer\":[\"D\"]}");
+    assert!(parse_openai_responses(&json!({"id": "resp_1"})).is_err());
+
+    let gemini = parse_gemini(&json!({
+        "candidates": [{
+            "content": {
+                "role": "model",
+                "parts": [
+                    {"text": "思考过程", "thought": true},
+                    {"text": "{\"answer\":[\"B\"]}"}
+                ]
+            },
+            "finishReason": "STOP"
+        }],
+        "usageMetadata": {"promptTokenCount": 9, "candidatesTokenCount": 7}
+    }))
+    .unwrap();
+    assert_eq!(gemini.text, "{\"answer\":[\"B\"]}");
+    assert_eq!(gemini.reasoning, "思考过程");
+    assert_eq!(gemini.finish_reason.as_deref(), Some("STOP"));
+    assert_eq!(
+        (gemini.input_tokens, gemini.output_tokens),
+        (Some(9), Some(7))
+    );
+
+    let blocked = parse_gemini(&json!({"promptFeedback": {"blockReason": "SAFETY"}})).unwrap_err();
+    assert!(blocked.to_string().contains("SAFETY"), "{blocked}");
 }
 
 #[test]
@@ -313,6 +530,60 @@ async fn anthropic_request_uses_native_headers() {
     assert_eq!(req.header("anthropic-beta"), Some("test-beta"));
     assert!(req.header("authorization").is_none());
     assert_eq!(req.json()["max_tokens"], 256);
+}
+
+#[tokio::test]
+async fn openai_responses_request_uses_responses_path() {
+    let server = MockServer::start(vec![MockResponse::json(
+        200,
+        json!({
+            "status": "completed",
+            "output": [{"type": "message", "content": [{"type": "output_text", "text": "2"}]}]
+        }),
+    )])
+    .await;
+    let client = LlmClient::new(fast(LlmConfig::new(
+        ApiKind::OpenAiResponses,
+        &format!("{}/v1", server.url),
+        "sk-resp",
+        "gpt-5",
+    )))
+    .unwrap();
+    let resp = client.check_connection().await.unwrap();
+    assert_eq!(resp.text, "2");
+
+    let req = &server.requests()[0];
+    assert_eq!(req.path, "/v1/responses");
+    assert_eq!(req.header("authorization"), Some("Bearer sk-resp"));
+    assert_eq!(req.json()["model"], "gpt-5");
+}
+
+#[tokio::test]
+async fn gemini_request_uses_native_header_and_model_path() {
+    let server = MockServer::start(vec![MockResponse::json(
+        200,
+        json!({
+            "candidates": [{
+                "content": {"role": "model", "parts": [{"text": "2"}]},
+                "finishReason": "STOP"
+            }]
+        }),
+    )])
+    .await;
+    let client = LlmClient::new(fast(LlmConfig::new(
+        ApiKind::Gemini,
+        &format!("{}/v1beta", server.url),
+        "AIza-test",
+        "gemini-2.5-flash",
+    )))
+    .unwrap();
+    let resp = client.check_connection().await.unwrap();
+    assert_eq!(resp.text, "2");
+
+    let req = &server.requests()[0];
+    assert_eq!(req.path, "/v1beta/models/gemini-2.5-flash:generateContent");
+    assert_eq!(req.header("x-goog-api-key"), Some("AIza-test"));
+    assert!(req.header("authorization").is_none());
 }
 
 #[tokio::test]
