@@ -6,6 +6,7 @@ mod console;
 mod crypto;
 mod decode;
 mod error;
+mod exam;
 mod font;
 mod fsutil;
 mod homework;
@@ -20,6 +21,7 @@ mod replay;
 mod runner;
 mod select;
 mod similarity;
+mod slide;
 mod study;
 mod tiku;
 
@@ -31,7 +33,7 @@ use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use clap::{CommandFactory, Parser};
-use cli::{Cli, Command, ReplayArgs};
+use cli::{Cli, Command, ExamArgs, ReplayArgs};
 use client::ChaoxingClient;
 use config::{AppConfig, CommonConfig};
 use models::Question;
@@ -123,6 +125,48 @@ async fn run(mut cli: Cli) -> Result<()> {
                         course.course_id, course.clazz_id, course.title
                     );
                 }
+            }
+        }
+        Command::Exam(args) => {
+            let http = Arc::new(http::Http::new(paths.cookies.clone())?);
+            let client = ChaoxingClient::new(http.clone()).with_captcha(captcha);
+            login_client(&client, &config.common).await?;
+            let tiku = if args.auto {
+                Some(Tiku::from_config_with_cache(&config.tiku, &http, &paths.cache).await?)
+            } else {
+                None
+            };
+            let query_delay = config.tiku.get_f64("delay").unwrap_or(0.0).max(0.0);
+
+            if let Some(url) = &args.url {
+                let options = exam_options(&args, url, query_delay);
+                let count = exam::run(&client, tiku.as_ref(), &options).await?;
+                println!("共处理 {count} 题，目录：{}", args.out.display());
+            } else if let Some(ids) = &args.course_ids {
+                let courses = client.courses().await?;
+                let ids_list = config::split_list(ids);
+                let selected = select::select_courses(&courses, &ids_list, "考试").await?;
+                let mut total = 0usize;
+                for course in &selected {
+                    let exams = exam::discover_exams(&client, course).await?;
+                    if exams.is_empty() {
+                        println!("{}：没有考试", course.title);
+                        continue;
+                    }
+                    for item in &exams {
+                        println!("{}：{}（{}）", course.title, item.title, item.status);
+                        if item.status.contains("已完成") || item.status.contains("已交") {
+                            continue;
+                        }
+                        let url = exam::build_entry_url(&client, course, item).await?;
+                        let options = exam_options(&args, &url, query_delay);
+                        let count = exam::run(&client, tiku.as_ref(), &options).await?;
+                        total += count;
+                    }
+                }
+                println!("共处理 {total} 题，目录：{}", args.out.display());
+            } else {
+                bail!("需要提供考试 URL，或用 --course-ids 自动发现考试");
             }
         }
         Command::Homework(args) => {
@@ -267,6 +311,21 @@ async fn replay_command(cli: &Cli, args: &ReplayArgs, paths: &Paths) -> Result<(
         );
     }
     Ok(())
+}
+
+fn exam_options<'a>(args: &'a ExamArgs, url: &'a str, query_delay: f64) -> exam::RunOptions<'a> {
+    exam::RunOptions {
+        url,
+        out: &args.out,
+        as_json: args.json,
+        answers: args.answers.as_deref(),
+        auto: args.auto,
+        save: args.save,
+        submit: args.submit,
+        dry_run: args.dry_run,
+        yes: args.yes,
+        query_delay,
+    }
 }
 
 async fn login_client(client: &ChaoxingClient, common: &CommonConfig) -> Result<()> {

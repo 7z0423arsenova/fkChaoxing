@@ -22,8 +22,9 @@ cookies.txt.tmp.*
 cookies.txt.bak.*
 cache.json.tmp.*
 
-# 导出的作业题目（可能包含课程内容）
+# 导出的作业与考试题目（可能包含课程内容）
 /homework/
+/exam/
 
 # 编辑器文件
 /.idea/

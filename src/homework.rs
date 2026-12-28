@@ -151,12 +151,12 @@ impl AnswerValue {
 }
 
 #[derive(Debug, Clone, Default)]
-struct MiddleTokens {
-    enc: String,
-    work_enc: String,
-    openc: String,
-    t: String,
-    cpi: String,
+pub(crate) struct MiddleTokens {
+    pub(crate) enc: String,
+    pub(crate) work_enc: String,
+    pub(crate) openc: String,
+    pub(crate) t: String,
+    pub(crate) cpi: String,
 }
 
 /// 作业导出/提交的运行选项。
@@ -935,7 +935,10 @@ async fn submit_work(
     Ok(data)
 }
 
-async fn middle_tokens(client: &ChaoxingClient, course: &Course) -> Result<MiddleTokens> {
+pub(crate) async fn middle_tokens(
+    client: &ChaoxingClient,
+    course: &Course,
+) -> Result<MiddleTokens> {
     let base = client.endpoints.mooc1.trim_end_matches('/');
     let referer = format!(
         "{}/mooc2-ans/visit/interaction",

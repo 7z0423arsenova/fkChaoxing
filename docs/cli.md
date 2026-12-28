@@ -389,6 +389,61 @@ fkChaoxing completions powershell | Out-String | Invoke-Expression
 
 可选 `bash`、`zsh`、`fish`、`powershell`、`elvish`。
 
+### 4.7 exam：正式考试抓取与暂存
+
+学习通的“考试”和“作业”是两套独立接口。考试逐题加载，提交接口靠 `tempSave` 区分暂存与交卷；`exam` 子命令**只用 `tempSave=true`，永不交卷**，考试会挂到自然时间结束自动收卷。
+
+两种用法：手动传 URL，或 `--course-ids` 自动发现考试。
+
+**方式一：自动发现考试**（推荐）
+
+```sh
+fkChaoxing exam --course-ids 123456789 --auto --save
+```
+
+程序会登录 → 拉课程列表 → 进课程主页 → 请求考试列表 → 筛出未完成的考试 → 自动进入并逐题作答暂存。
+
+**方式二：手动传 URL**
+
+```sh
+fkChaoxing exam "https://mooc1.chaoxing.com/exam-ans/exam/test/reVersionTestStartNew?..." --json
+```
+
+默认只导出试卷到 `exam/考试名.md`（含答案模板 `-answers.json`），不修改任何作答。
+
+| 参数 | 说明 |
+| --- | --- |
+| `URL`（位置参数） | 进入考试页面的完整 URL（与 `--course-ids` 二选一） |
+| `--course-ids IDS` | 自动发现并作答指定课程的考试（逗号分隔） |
+| `-o, --out DIR` | 输出目录，默认 `exam` |
+| `--json` | 同时输出同名 JSON |
+| `--auto` | 用题库/大模型自动作答；不加 `--save` 时只生成答案预览 |
+| `--answers FILE` | 从答案 JSON 读取作答（questionId -> 答案） |
+| `--save` | 真正逐题暂存答案（tempSave=true，不交卷） |
+| `--submit` | 逐题暂存后主动交卷（tempSave=false，结束考试）；默认不交卷 |
+| `--dry-run` | 只构建提交表单并检查，不发请求 |
+| `--yes` | 非交互环境跳过确认（危险） |
+
+推荐流程：
+
+```sh
+# 1. 抓试卷导出
+fkChaoxing exam "URL" --json
+
+# 2. 自动生成答案预览（不暂存）
+fkChaoxing exam "URL" --auto
+
+# 3. 人工核对 exam/xxx-answers.json 后，先 dry-run
+fkChaoxing exam "URL" --answers exam/xxx-answers.json --dry-run
+
+# 4. 确认无误再逐题暂存（不交卷）
+fkChaoxing exam "URL" --answers exam/xxx-answers.json --save
+```
+
+答案 JSON 里 `answers` 的值：单选填 `"C"`、多选填 `"ABD"`、判断填 `"对"`/`"错"`（或 `true`/`false`）、填空按空写数组、简答写字符串。选项顺序会被学习通打乱，程序会按页面实际映射到底层值。
+
+连线、排序、阅读理解等特殊题型不支持自动作答，会跳过并在日志里提示。暂存只提交有答案的题，缺失的题保持原状。
+
 ## 5. 配置项速查
 
 完整注释见 [`template.ini`](../template.ini)。

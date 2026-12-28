@@ -12,7 +12,7 @@ use crate::models::QuestionType;
     name = "fkChaoxing",
     version,
     about = "超星学习通 Rust 命令行工具：课程任务、作业导出与题库查询",
-    after_help = "示例:\n  fkChaoxing courses\n  fkChaoxing study\n  fkChaoxing homework --course-ids 课程ID\n  fkChaoxing ask \"中国的首都是哪里？\" -o \"A. 上海\" -o \"B. 北京\"\n  fkChaoxing replay capture.har --media audio --dry-run"
+    after_help = "示例:\n  fkChaoxing courses\n  fkChaoxing study\n  fkChaoxing homework --course-ids 课程ID\n  fkChaoxing exam \"进入考试页面的URL\" --json\n  fkChaoxing ask \"中国的首都是哪里？\" -o \"A. 上海\" -o \"B. 北京\"\n  fkChaoxing replay capture.har --media audio --dry-run"
 )]
 pub struct Cli {
     /// 配置文件；默认依次查找 ./config.ini、可执行文件目录和系统配置目录
@@ -101,6 +101,9 @@ pub enum Command {
     /// 导出课程作业题目；可生成答案预览并在确认后提交（默认只读）
     #[command(alias = "hw", alias = "works")]
     Homework(HomeworkArgs),
+    /// 抓取正式考试试卷并逐题暂存答案（tempSave，永不交卷）
+    #[command(alias = "kaoshi")]
+    Exam(ExamArgs),
     /// 从 HAR 抓包中按顺序重放学习通音频/视频进度报文
     Replay(ReplayArgs),
     /// 生成 shell 补全脚本
@@ -185,6 +188,48 @@ pub struct AskArgs {
     /// 允许使用本地答案缓存（默认绕过缓存，直接查询题库/大模型）
     #[arg(long)]
     pub use_cache: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ExamArgs {
+    /// 进入考试的完整 URL（从浏览器地址栏复制）；与 --course-ids 二选一
+    pub url: Option<String>,
+
+    /// 自动发现并作答指定课程的考试（课程 ID，逗号分隔）
+    #[arg(long = "course-ids", value_name = "IDS")]
+    pub course_ids: Option<String>,
+
+    /// 输出目录（默认 exam）
+    #[arg(short, long, value_name = "DIR", default_value = "exam")]
+    pub out: PathBuf,
+
+    /// 同时输出同名 JSON
+    #[arg(long)]
+    pub json: bool,
+
+    /// 从 JSON 文件读取答案（questionId -> 答案）
+    #[arg(long, value_name = "FILE")]
+    pub answers: Option<PathBuf>,
+
+    /// 用题库/大模型自动作答；不加 --save 时只生成答案预览
+    #[arg(long)]
+    pub auto: bool,
+
+    /// 真正逐题暂存答案（tempSave=true，不交卷）；默认只导出和预览
+    #[arg(long)]
+    pub save: bool,
+
+    /// 逐题暂存后主动交卷（tempSave=false，结束考试）；默认不交卷
+    #[arg(long)]
+    pub submit: bool,
+
+    /// 只构建提交表单并检查，不发请求
+    #[arg(long)]
+    pub dry_run: bool,
+
+    /// 跳过交互确认（危险；建议先预览答案）
+    #[arg(long)]
+    pub yes: bool,
 }
 
 #[derive(Debug, Args)]
